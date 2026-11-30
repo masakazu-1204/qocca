@@ -392,7 +392,7 @@ const StripeConnectGuide: React.FC = () => (
       </li>
       <li><LineIcon name="bolt" size={14} /> <strong>即時受取</strong>(任意・手動)
         <ul style={{ marginTop: 4 }}>
-          <li>一律 <strong>¥275(税込)</strong> / 数分で着金</li>
+          <li>受取可能額 <strong>¥3,000</strong> から / 一律 <strong>¥275(税込)</strong> / 数分で着金</li>
         </ul>
       </li>
     </ul>
@@ -557,7 +557,7 @@ const FeesGuide: React.FC = () => {
       <P>最低振込申請額は <strong>¥3,000</strong> です。</P>
 
       <H3>今すぐ受け取る場合</H3>
-      <P>振込タイミングを待たず、いつでも引き出せます。<br/>
+      <P>受取可能額が <strong>¥3,000</strong> 以上あれば、振込タイミングを待たずに引き出せます。<br/>
       この場合は手数料 <strong>¥275(税込)</strong> がかかります。</P>
 
       <H2>ご購入される方へ</H2>

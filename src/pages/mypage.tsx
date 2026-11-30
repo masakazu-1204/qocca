@@ -1745,6 +1745,14 @@ const EarningsTab = () => {
 
   const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "https://qufrqkuipzuqeqkvuhkx.supabase.co";
   const SUPABASE_ANON = import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_TWEGFx7kfggQffOSzs31Jg_J3yYZqou";
+  // 2026/12/01: stripe-connect-* と stripe-instant-payout はログイン中の本人のトークンで確かめる。
+  //   (以前は公開キーを付けて body の user_id を送っていたため、関数側が本人を確かめられなかった)
+  const authHeaders = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    return { "Content-Type": "application/json", "Authorization": `Bearer ${session?.access_token ?? ""}`, "apikey": SUPABASE_ANON };
+  };
+  // 即時受け取りの最低額 (King 2026/12/01)。サーバー側も同じ値で断る。
+  const instantMin = parseInt(settings.instant_payout_min || "3000");
 
   const loadData = async () => {
     if (!user?.id) return;
@@ -1773,7 +1781,7 @@ const EarningsTab = () => {
       const { data: settingsData } = await sb
         .from("platform_settings")
         .select("key, value")
-        .in("key", ["instant_payout_fee_rate", "instant_payout_fee_min", "monthly_payout_threshold"]);
+        .in("key", ["instant_payout_fee_rate", "instant_payout_fee_min", "instant_payout_min", "monthly_payout_threshold"]);
       const settingsMap: Record<string, string> = {};
       for (const s of settingsData || []) settingsMap[s.key] = s.value;
       setSettings(settingsMap);
@@ -1793,7 +1801,7 @@ const EarningsTab = () => {
       // Stripe Connect ステータス確認
       const statusRes = await fetch(`${SUPABASE_URL}/functions/v1/stripe-connect-status`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SUPABASE_ANON}`, "apikey": SUPABASE_ANON },
+        headers: await authHeaders(),
         body: JSON.stringify({ user_id: user.id }),
       });
       const statusData = await statusRes.json();
@@ -1813,7 +1821,7 @@ const EarningsTab = () => {
     try {
       const res = await fetch(`${SUPABASE_URL}/functions/v1/stripe-connect-onboard`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SUPABASE_ANON}`, "apikey": SUPABASE_ANON },
+        headers: await authHeaders(),
         body: JSON.stringify({ user_id: user.id }),
       });
       const data = await res.json();
@@ -1835,7 +1843,7 @@ const handleOpenDashboard = async () => {
     try {
       const res = await fetch(`${SUPABASE_URL}/functions/v1/stripe-connect-dashboard-link`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SUPABASE_ANON}`, "apikey": SUPABASE_ANON },
+        headers: await authHeaders(),
         body: JSON.stringify({ user_id: user.id }),
       });
       const data = await res.json();
@@ -1854,7 +1862,7 @@ const handleOpenDashboard = async () => {
   const handleInstantPayout = async () => {
     if (!user?.id) return;
     const amount = parseInt(instantAmount);
-    if (!amount || amount < 100) { alert("100円以上の金額を入力してください"); return; }
+    if (!amount || amount < instantMin) { alert(`即時受け取りは ¥${instantMin.toLocaleString()} から利用できます`); return; }
     
     const fee = parseInt(settings.instant_payout_fee_min || "250"); // 一律¥250(税抜・税込¥275)
     const net = amount - fee;
@@ -1865,7 +1873,7 @@ const handleOpenDashboard = async () => {
     try {
       const res = await fetch(`${SUPABASE_URL}/functions/v1/stripe-instant-payout`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SUPABASE_ANON}`, "apikey": SUPABASE_ANON },
+        headers: await authHeaders(),
         body: JSON.stringify({ user_id: user.id, amount }),
       });
       const data = await res.json();
@@ -1970,11 +1978,17 @@ const handleOpenDashboard = async () => {
       <div style={{ background:"#F8F9FA", borderRadius:16, padding:16, fontSize:12, lineHeight:1.7, color:C.dark }}>
         <div style={{ fontWeight:800, marginBottom:6 }}><LineIcon name="calendar" size={14} /> 振込について</div>
         <div>• <strong>月末自動振込</strong>: ¥{monthlyThreshold.toLocaleString()}以上は手数料無料、未満は¥275(税込)</div>
-        <div>• <strong>即時受け取り</strong>: 一律¥275(税込) / 数分で着金</div>
+        <div>• <strong>即時受け取り</strong>: ¥{instantMin.toLocaleString()}から・一律¥275(税込) / 数分で着金</div>
       </div>
 
       {/* 即時受け取りボタン (v3.1: 巨大 orange solid + ⚡絵文字 → line CTA + 矢印) */}
-      {isConnected && (balance?.pending_balance || 0) > 0 && (
+      {/* 2026/12/01: 受取可能額が最低額 (既定 ¥3,000) に届いた時だけ出す */}
+      {isConnected && (balance?.pending_balance || 0) > 0 && (balance?.pending_balance || 0) < instantMin && (
+        <div style={{ fontSize:12, color:C.warmGray, lineHeight:1.7, textAlign:"center" }}>
+          受取可能額が ¥{instantMin.toLocaleString()} になると、すぐに受け取ることもできます。それまでは月末にまとめて振り込まれます。
+        </div>
+      )}
+      {isConnected && (balance?.pending_balance || 0) >= instantMin && (
         <button
           onClick={() => setShowInstantModal(true)}
           style={{ background:"transparent", color:C.orange, border:`1.5px solid ${C.orange}`, borderRadius:14, padding:"14px 24px", fontSize:14, fontWeight:700, cursor:"pointer", fontFamily:"inherit", transition:"background 0.3s ease, color 0.3s ease" }}
@@ -2038,6 +2052,7 @@ const handleOpenDashboard = async () => {
             <h3 style={{ margin:"0 0 16px", fontSize:16, fontWeight:800 }}><LineIcon name="bolt" size={16} /> 即時受け取り</h3>
             <p style={{ fontSize:13, color:C.dark, lineHeight:1.6, margin:"0 0 16px" }}>
               手数料: 一律¥275(税込)<br/>
+              出金できる額: ¥{instantMin.toLocaleString()} から<br/>
               受取可能残高: <strong>¥{(balance?.pending_balance || 0).toLocaleString()}</strong>
             </p>
             <div style={{ marginBottom:16 }}>
