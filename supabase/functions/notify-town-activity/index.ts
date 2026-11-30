@@ -20,6 +20,10 @@
 //   greeting_reply … 飼い主さんが返事をした → 30 日以内にその子へ声をかけた人へ
 //   admin_greeting … 住民のひとことを運営あての新着に載せる
 //   ひとことの時、post_id / post_image / post_caption には うちの子の id / 写真 / 名前 が入っている。
+//
+// v3 (2026/12/01): フォローされたら知らせる (kind = follow)。King「住民同士のフォロー機能があるのにフォローしずらい」。
+//   post_id = フォローした人の id、post_image = その人のアイコン、content = mutual ならもうフォローを返している。
+//   メールの「フォローを返す」から /user/<id> へ。いいね などと同じ 1 通にまとまる。
 // ============================================
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -42,7 +46,7 @@ const esc = (s: unknown) => String(s ?? "")
 const cut = (s: unknown, n: number) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + "…" : t; };
 
 type OwnerItem = {
-  kind: "like" | "comment" | "reply" | "greeting" | "greeting_reply"; ref_id: string; recipient: string; email: string; display_name: string; token: string;
+  kind: "like" | "comment" | "reply" | "greeting" | "greeting_reply" | "follow"; ref_id: string; recipient: string; email: string; display_name: string; token: string;
   actor_name: string; post_id: string; post_image: string | null; post_caption: string | null; content: string | null; created_at: string;
 };
 type AdminItem = {
@@ -63,11 +67,12 @@ ${inner}
 
 const isPet = (i: OwnerItem) => i.kind === "greeting" || i.kind === "greeting_reply";
 
-// 住民あて: 1 人ぶんの いいね / コメント / 返信 / うちの子へのひとこと をまとめた 1 通
+// 住民あて: 1 人ぶんの いいね / コメント / 返信 / うちの子へのひとこと / フォロー をまとめた 1 通
 function renderOwner(items: OwnerItem[]) {
   const u = items[0];
   const pets = items.filter(isPet);
-  const gallery = items.filter((i) => !isPet(i));
+  const follows = items.filter((i) => i.kind === "follow");
+  const gallery = items.filter((i) => !isPet(i) && i.kind !== "follow");
   const likes = gallery.filter((i) => i.kind === "like");
   const words = gallery.filter((i) => i.kind !== "like");
   const names = (xs: OwnerItem[]) => {
@@ -82,16 +87,36 @@ function renderOwner(items: OwnerItem[]) {
     ? `${greets[0].actor_name} さんが、${greets[0].post_caption} にひとこと残してくれました`
     : words.length > 0
     ? `${words[0].actor_name} さんから、ひとこと届いています`
-    : `${names(likes)}が、あなたの写真に いいね しました`;
+    : likes.length > 0
+    ? `${names(likes)}が、あなたの写真に いいね しました`
+    : `${names(follows)}が、あなたをフォローしました`;
 
-  const lead = greets.length > 0 && gallery.length === 0 && replies.length === 0
+  const lead = follows.length > 0 && gallery.length === 0 && pets.length === 0
+    ? "街の住民が、あなたをフォローしました。"
+    : greets.length > 0 && gallery.length === 0 && replies.length === 0
     ? "あなたの子に、街の人がひとこと残してくれました。"
     : replies.length > 0 && greets.length === 0 && gallery.length === 0
     ? "あなたが声をかけた子の飼い主さんから、返事が届いています。"
-    : gallery.length > 0 && pets.length === 0
+    : gallery.length > 0 && pets.length === 0 && follows.length === 0
     ? "街のアルバムに置いた写真に、反応が届いています。"
     : "街に置いたものに、反応が届いています。";
   let inner = `<tr><td style="padding:0 28px 28px;font-size:14px;line-height:2;color:${K.text};">${esc(u.display_name)} さん<br>${lead}</td></tr>`;
+
+  // フォローしてくれた人
+  if (follows.length > 0) {
+    const ppl = [...new Map(follows.map((i) => [i.post_id, i])).values()];
+    const anyBack = ppl.some((p) => p.content !== "mutual");
+    inner += `<tr><td style="padding:24px 28px;border-top:1px solid ${K.line};">`;
+    for (const p of ppl) {
+      const link = `${SITE}/user/${p.post_id}`;
+      inner += `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:0 0 14px;"><tr>
+${p.post_image ? `<td width="60" style="vertical-align:middle;"><a href="${link}"><img src="${esc(p.post_image)}" width="48" height="48" alt="" style="display:block;width:48px;height:48px;border-radius:24px;object-fit:cover;"></a></td>` : ""}
+<td style="vertical-align:middle;font-size:14px;line-height:1.8;">${esc(p.actor_name)} さん<br>
+<a href="${link}" style="font-size:13px;color:${K.cta};">${p.content === "mutual" ? "会いに行く" : "フォローを返す"}</a></td></tr></table>`;
+    }
+    if (anyBack) inner += `<p style="margin:4px 0 0;font-size:12px;line-height:1.9;color:${K.sub};">フォローを返すと、その人の新しい写真や日記が、トップの「フォロー中の人の近況」に届きます。</p>`;
+    inner += `</td></tr>`;
+  }
 
   // うちの子ごと
   for (const p of [...new Map(pets.map((i) => [i.post_id, i])).values()]) {
@@ -125,7 +150,7 @@ ${pw.map((w) => `<p style="margin:0 0 8px;font-size:14px;line-height:1.8;">${esc
   }
   if (gallery.length > 0) inner += `<tr><td style="padding:24px 28px 8px;font-size:13px;line-height:2;color:${K.sub};">また一枚、置きに来てください。<br><a href="${SITE}/gallery?theme=1&compose=1" style="color:${K.cta};">今週のお題で一枚</a></td></tr>`;
   const unsub = `${SITE}/unsubscribe?t=${u.token}`;
-  const footer = `このメールは、あなたの写真やうちの子に反応があったときにお送りしています (6 時間に 1 通まで)。<br>
+  const footer = `このメールは、あなたの写真やうちの子に反応があったときや、フォローされたときにお送りしています (6 時間に 1 通まで)。<br>
 止める場合は <a href="${unsub}" style="color:${K.sub};">配信停止</a> から。街だよりと一緒に止まります。<br><br>
 発行: Qocca（クオッカ）　<a href="${SITE}/tokusho" style="color:${K.sub};">特定商取引法に基づく表記</a>　お問い合わせ: <a href="mailto:support@qocca.pet" style="color:${K.sub};">support@qocca.pet</a>`;
   return { subject, html: frame(subject, inner, footer), unsub };

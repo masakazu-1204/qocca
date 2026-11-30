@@ -12,6 +12,7 @@ import { resolveFontFamily } from "../constants/fonts";
 import { Logo } from "../components/ui";
 import { LineIcon } from "../components/LineIcon";
 import { PetGreetings } from "../components/PetGreetings";
+import { FollowButton } from "../components/FollowButton";
 import { MyPage } from "./mypage";
 
 // Phase8 8b: account 系7ページを App.tsx から byte同一 line-slice 移動 (元 App.tsx 141-1514)
@@ -417,8 +418,9 @@ export const PetDetailPage = ({ setPage: _setPage }: { setPage: (p: string) => v
 
   return (
     <div style={{ maxWidth: 600, margin: "0 auto" }}>
-      {/* 戻るボタン (owner のプロフィールへ) */}
+      {/* 戻るボタン (owner のプロフィールへ)。2026/12/01: 右に飼い主さんのフォローボタン */}
       {owner && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 8 }}>
         <button
           onClick={() => navigate(`/profile/${owner.id}`)}
           style={{
@@ -429,7 +431,7 @@ export const PetDetailPage = ({ setPage: _setPage }: { setPage: (p: string) => v
             fontWeight: 600,
             cursor: "pointer",
             padding: "10px 0",
-            marginBottom: 8,
+            marginBottom: 0,
             fontFamily: "inherit",
             minHeight: 40,
             display: "inline-flex",
@@ -439,6 +441,8 @@ export const PetDetailPage = ({ setPage: _setPage }: { setPage: (p: string) => v
         >
           ← {owner.display_name} のプロフィールへ
         </button>
+        <FollowButton userId={owner.id} />
+        </div>
       )}
 
       {/* ヒーロー写真 */}

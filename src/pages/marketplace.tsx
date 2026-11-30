@@ -54,6 +54,8 @@ import { FloatingBackButton } from "../components/FloatingBackButton";
 // 2026/7/6 あしあとUI第3弾: 装着装飾つきアバター (公開プロフィール・equipped=trueはRLSで他人も閲覧可)
 import { DecoratedAvatar } from "../components/DecoratedAvatar";
 import { LineIcon } from "../components/LineIcon";
+import { FollowButton } from "../components/FollowButton";
+import { useFollowing } from "../hooks/useFollowing";
 
 export const SearchPage = ({ listings, liked, onLike, onDetail, search, setSearch, isPC }: {
   listings: ListingItem[]; liked: LikedMap; onLike: (id: string) => void;
@@ -174,7 +176,9 @@ export const UserProfilePage = ({ setPage: _setPage }:{ setPage:(p:string)=>void
   const [loading, setLoading] = useState(true);
   const [userListings, setUserListings] = useState<Array<{ id:string; title:string; price:number; image_urls?:string[] }>>([]);
   const [, setReviews] = useState<Array<{ id:string; rating:number; comment:string; created_at:string; reviewer_id:string; reviewer_name?:string; reviewer_avatar?:string }>>([]);
-  const [isFollowing, setIsFollowing] = useState(false);
+  // 2026/12/01: フォロー状態は useFollowing (画面全体で 1 つ) に寄せた。ボタンは FollowButton
+  const { isFollowing: isFollowingId } = useFollowing();
+  const isFollowing = userId ? isFollowingId(userId) : false;
 const [followCount, setFollowCount] = useState(0);
 // うちの子 state (2026/6/28: 認証ガードは削除 — 公開プロフィールは未ログインで閲覧可。
 //   理由: 集客機会損失の解消。データ層は RLS で公開制限済 (profiles/listings approved/blog published 等)。
@@ -188,29 +192,10 @@ const [userBlogPosts, setUserBlogPosts] = useState<Array<{ id: string; title: st
   useEffect(()=>{
   if (!userId) return;
   (async ()=>{
-    const { data: { user } } = await supabase.auth.getUser();
-    const [{ count: fc }, { data: fol }] = await Promise.all([
-      supabase.from("follows").select("*", { count:"exact", head:true }).eq("following_id", userId),
-      user ? supabase.from("follows").select("id").eq("follower_id", user.id).eq("following_id", userId).single() : Promise.resolve({ data: null }),
-    ]);
+    const { count: fc } = await supabase.from("follows").select("*", { count:"exact", head:true }).eq("following_id", userId);
     setFollowCount(fc || 0);
-    setIsFollowing(!!fol);
   })();
 }, [userId]);
-
-const handleFollow = async () => {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return;
-  if (isFollowing) {
-    await supabase.from("follows").delete().eq("follower_id", user.id).eq("following_id", userId);
-    setIsFollowing(false);
-    setFollowCount(c => c - 1);
-  } else {
-    await supabase.from("follows").insert({ follower_id: user.id, following_id: userId });
-    setIsFollowing(true);
-    setFollowCount(c => c + 1);
-  }
-};
   useEffect(()=>{
     if (!userId) return;
     (async ()=>{
@@ -347,9 +332,8 @@ const handleFollow = async () => {
       </div>
       <div style={{ display:"flex", alignItems:"center", gap:12, marginTop:16, justifyContent:"center", flexWrap:"wrap" }}>
           <div style={{ fontSize:13, color:C.warmGray }}><span style={{ fontWeight:800, color:C.dark }}>{followCount}</span> フォロワー</div>
-          <button onClick={handleFollow} style={{ padding:"8px 20px", background: isFollowing ? C.white : C.orange, border: isFollowing ? `1.5px solid ${C.orange}` : "none", borderRadius:20, color: isFollowing ? C.orange : C.white, fontWeight:700, fontSize:13, cursor:"pointer", fontFamily:"inherit" }}>
-            {isFollowing ? "フォロー中" : "フォローする"}
-          </button>
+          {/* 2026/12/01: 未ログインで押すと何も起きなかった → FollowButton (ログインへの案内・ログイン後はここへ戻る) */}
+          <FollowButton userId={userId} onChange={(f)=>setFollowCount(c => Math.max(0, c + (f ? 1 : -1)))} />
           {/* 2026/7/13 週次点検バグ1修正: setTimeout+CustomEvent の取りこぼしレース(設定バグPR#107と同型)を廃し、
               navigate state で messages タブ + DM相手をマウント時に確実に渡す。CustomEvent 経路は mypage 側で後方互換温存。 */}
           {isFollowing && (

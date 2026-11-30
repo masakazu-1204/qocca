@@ -13,6 +13,7 @@ import CommentModal from "../components/CommentModal";
 import { CrowdfundingBanner } from "../components/CrowdfundingBanner";
 import { FloatingBackButton } from "../components/FloatingBackButton";
 import { LineIcon } from "../components/LineIcon";
+import { FollowButton } from "../components/FollowButton";
 import { BlogBody, blogPlainText } from "../components/BlogBody";
 import { grantGalleryPost } from "../hooks/useAshiato";
 import type { CommentTargetType, SetPage } from "../types";
@@ -219,10 +220,12 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
           <div style={{ width:32, height:32, borderRadius:"50%", background:QC.cream, display:"flex", alignItems:"center", justifyContent:"center", overflow:"hidden", fontSize:14 }}>
             {viewPost.authorAvatar ? <img src={viewPost.authorAvatar} alt="" style={{ width:"100%", height:"100%", objectFit:"cover" }}/> : <LineIcon name="paw" size={14} />}
           </div>
-          <div>
-            <div style={{ fontSize:13, fontWeight:700, color:C.dark }}>{viewPost.authorName}</div>
+          <div style={{ flex:1, minWidth:0 }}>
+            {/* 2026/12/01: 作者の名前からプロフィールへ・その場でフォローもできる */}
+            <div onClick={()=>{ if (viewPost.author_id) setPage(`user/${viewPost.author_id}`); }} style={{ fontSize:13, fontWeight:700, color:C.dark, cursor: viewPost.author_id ? "pointer" : "default" }}>{viewPost.authorName}</div>
             <div style={{ fontSize:11, color:C.warmGray }}>{viewPost.created_at ? new Date(viewPost.created_at).toLocaleDateString("ja-JP") : ""} · <LineIcon name="eye" size={11} /> {viewPost.views_count||0}</div>
           </div>
+          <FollowButton userId={viewPost.author_id} />
         </div>
         <BlogBody content={viewPost.content} />
         {(viewPost.tags?.length ?? 0) > 0 && (
@@ -977,9 +980,11 @@ const [commentTarget, setCommentTarget] = useState<{ type: CommentTargetType; id
                     {selectedPost.userAvatar ? <img src={selectedPost.userAvatar} alt="" style={{ width:"100%", height:"100%", objectFit:"cover" }}/> : <LineIcon name="paw" size={16} />}
                   </div>
                   <div style={{ flex:1, minWidth:0 }}>
-                    <div style={{ fontSize:14, fontWeight:800, color:C.dark }}>{selectedPost.userName}</div>
+                    {/* 2026/12/01: 名前からプロフィールへ・その場でフォローもできる */}
+                    <div onClick={()=>{ if (selectedPost.user_id) { setSelectedPost(null); setPage(`user/${selectedPost.user_id}`); } }} style={{ fontSize:14, fontWeight:800, color:C.dark, cursor: selectedPost.user_id ? "pointer" : "default" }}>{selectedPost.userName}</div>
                     {selectedPost.petName && <div style={{ fontSize:11, color:C.warmGray }}><LineIcon name="paw" size={11} /> {selectedPost.petName}{selectedPost.pet_type ? ` · ${selectedPost.pet_type}` : ""}</div>}
                   </div>
+                  <FollowButton userId={selectedPost.user_id} />
                 </div>
                 {theme && selectedPost.theme_id === theme.id && (
                   <div style={{ fontSize:11, color:C.warmGray, letterSpacing:0.5, marginBottom:8 }}>今週のお題「{theme.title}」</div>

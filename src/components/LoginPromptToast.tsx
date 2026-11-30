@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { C } from "../constants/theme";
 
-export const LoginPromptToast = ({ show, onDone }: { show: boolean; onDone: () => void }) => {
+// 2026/12/01: message / returnTo を足した (フォローボタンからも使う)。省くと従来どおり「保存するには」で /login へ
+export const LoginPromptToast = ({ show, onDone, message = "保存するには、ログインを。", returnTo }: { show: boolean; onDone: () => void; message?: string; returnTo?: string }) => {
   const navigate = useNavigate();
   const [leaving, setLeaving] = useState(false);
 
@@ -23,7 +24,7 @@ export const LoginPromptToast = ({ show, onDone }: { show: boolean; onDone: () =
 
   return (
     <div
-      onClick={() => { onDone(); navigate("/login"); }}
+      onClick={() => { onDone(); navigate(returnTo ? `/login?returnTo=${encodeURIComponent(returnTo)}` : "/login"); }}
       role="status"
       style={{
         position: "fixed",
@@ -47,7 +48,7 @@ export const LoginPromptToast = ({ show, onDone }: { show: boolean; onDone: () =
       }}
     >
       <span style={{ fontSize: 13.5, color: C.dark, fontWeight: 500, whiteSpace: "nowrap" }}>
-        保存するには、ログインを。
+        {message}
       </span>
       <span style={{ fontSize: 12.5, color: C.orange, fontWeight: 700, whiteSpace: "nowrap" }}>
         ログイン
