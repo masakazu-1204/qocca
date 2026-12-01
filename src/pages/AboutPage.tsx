@@ -535,7 +535,7 @@ export default function AboutPage() {
                 ・<strong style={{ color: TEXT_DARK }}>月末自動振込</strong>:月の売上¥30,000以上で<strong style={{ color: BRAND }}>無料</strong>、未満は¥275(税込)
               </div>
               <div>
-                ・<strong style={{ color: TEXT_DARK }}>即時受取</strong>:一律¥275(税込) / 数分で着金
+                ・<strong style={{ color: TEXT_DARK }}>即時受取</strong>:¥3,000から・一律¥275(税込) / 数分で着金
               </div>
             </div>
           </div>
