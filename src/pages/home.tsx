@@ -3130,18 +3130,30 @@ const HomePetGallerySection = () => {
 const HomeCommunitiesSection = ({ setPage }: { setPage: any }) => {
   const [communities, setCommunities] = useState<any[]>([]);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  // 2026/12/01: 掲示板が誰でも読めるようになったので、30 日以内の書き込みを 3 件まで添える (無ければ出さない)
+  const [recent, setRecent] = useState<{ id: string; community_id: string; content: string; created_at: string; is_system?: boolean | null }[]>([]);
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const { data } = await supabase
-        .from("communities")
-        .select("id, name, description, category, member_count")
-        .order("member_count", { ascending: false })
-        .limit(6); // 旧SectionVoicesは3件・独立化に伴い6件に拡張
-      if (mounted) setCommunities(data || []);
+      const since = new Date(Date.now() - 30 * 86400000).toISOString();
+      const [{ data }, { data: msgs }] = await Promise.all([
+        supabase
+          .from("communities")
+          .select("id, name, description, category, member_count")
+          .eq("is_archived", false)
+          .order("member_count", { ascending: false }), // 名前引きのため全部取り、並べるのは 6 件 (旧SectionVoicesは3件)
+        supabase
+          .from("community_messages")
+          .select("id, community_id, content, created_at, is_system")
+          .gte("created_at", since)
+          .order("created_at", { ascending: false })
+          .limit(3),
+      ]);
+      if (mounted) { setCommunities(data || []); setRecent(msgs || []); }
     })();
     return () => { mounted = false; };
   }, []);
+  const commName = (id: string) => communities.find((c) => c.id === id)?.name || "広場";
   if (communities.length === 0) return null;
   return (
     <section style={{ padding: "80px 16px", background: "rgba(245, 239, 230, 0.5)", borderTop: `1px solid ${QC.lightSand}`, borderBottom: `1px solid ${QC.lightSand}` }}>
@@ -3157,13 +3169,26 @@ const HomeCommunitiesSection = ({ setPage }: { setPage: any }) => {
             同じうちの子を持つ仲間と、話せる場所
           </p>
         </div>
+        {recent.length > 0 && (
+          <div style={{ maxWidth: 640, margin: "0 auto 36px", display: "flex", flexDirection: "column", gap: 10 }}>
+            {recent.map((m) => (
+              <button key={m.id} type="button" onClick={() => setPage(`community/${m.community_id}`)}
+                style={{ textAlign: "left", padding: "14px 18px", background: QC.warmWhite, border: `1px solid ${QC.lightSand}`, borderRadius: 4, cursor: "pointer", fontFamily: QC_FONT_JP }}>
+                <span style={{ display: "block", fontSize: 11, color: m.is_system ? QC.mutedGreen : QC.warmGray, letterSpacing: 0.3, marginBottom: 4 }}>
+                  {commName(m.community_id)}{m.is_system ? " · 運営からの問いかけ" : ""}
+                </span>
+                <span style={{ display: "block", fontSize: 13, color: QC.charcoal, lineHeight: 1.7, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.content}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 14, marginBottom: 24 }}>
-          {communities.map(c => {
+          {communities.slice(0, 6).map(c => {
             const isHover = hoverId === c.id;
             return (
               <div
                 key={c.id}
-                onClick={() => setPage("communities")}
+                onClick={() => setPage(`community/${c.id}`)}
                 onMouseEnter={() => setHoverId(c.id)}
                 onMouseLeave={() => setHoverId(null)}
                 style={{

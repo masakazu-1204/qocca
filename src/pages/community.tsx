@@ -6,7 +6,7 @@
 
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { C } from "../constants/theme";
+import { C, QC, QC_FONT_JP } from "../constants/theme";
 import { supabase } from "../supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import { PET_CATEGORIES, evPetLabel, evPetColor, evPetBg } from "../constants/pets";
@@ -431,6 +431,10 @@ const lockLabel = (badges?: string[] | null): string | null => {
 };
 const canEnter = (badges: string[] | null | undefined, myBadges: Set<string>): boolean =>
   !badges || badges.length === 0 || badges.some(b => myBadges.has(b));
+const boardAgo = (iso: string) => {
+  const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+  return d <= 0 ? "今日" : d === 1 ? "きのう" : d < 30 ? `${d} 日前` : d < 365 ? `${Math.floor(d / 30)} か月前` : "1 年以上前";
+};
 
 // ── コミュニティ一覧ページ ──────────────────────────────────────────────
 export const CommunitiesPage = ({ isPC, setPage }: { isPC?: boolean; setPage:(p:string,d?:any)=>void }) => {
@@ -449,7 +453,17 @@ export const CommunitiesPage = ({ isPC, setPage }: { isPC?: boolean; setPage:(p:
       .select("*")
       .eq("is_archived", false)
       .order("member_count", { ascending: false });
-    setCommunities(comms || []);
+    // 2026/12/01: 誰でも読めるようになったので、各広場の最新の書き込みを添え、動いている広場を上に出す
+    //   (創業メンバー限定の部屋の書き込みは、RLS で参加者にしか返らない)
+    const { data: recent } = await supabase.from("community_messages")
+      .select("community_id, content, created_at").order("created_at", { ascending: false }).limit(200);
+    const latest: Record<string, { content: string; created_at: string }> = {};
+    for (const r of (recent || []) as { community_id: string; content: string; created_at: string }[]) {
+      if (!latest[r.community_id]) latest[r.community_id] = r;
+    }
+    const withLatest = (comms || []).map((c: any) => ({ ...c, latest: latest[c.id] || null }));
+    withLatest.sort((a: any, b: any) => (b.latest?.created_at || "").localeCompare(a.latest?.created_at || "") || (b.member_count || 0) - (a.member_count || 0));
+    setCommunities(withLatest);
     if (user) {
       const { data: mems } = await supabase.from("community_members").select("community_id").eq("user_id", user.id);
       setMyCommunityIds(new Set((mems||[]).map((m:any)=>m.community_id)));
@@ -524,6 +538,11 @@ export const CommunitiesPage = ({ isPC, setPage }: { isPC?: boolean; setPage:(p:
                   </div>
                   <div style={{ fontSize:11, color:C.warmGray, marginBottom:6 }}>{c.category} · <LineIcon name="people" size={11} /> {c.member_count || 0}人</div>
                   {c.description && <div style={{ fontSize:12, color:"#555", marginBottom:8, lineHeight:1.5, overflow:"hidden", textOverflow:"ellipsis", display:"-webkit-box", WebkitLineClamp:2, WebkitBoxOrient:"vertical" }}>{c.description}</div>}
+                  {c.latest && (
+                    <div style={{ fontSize:11.5, color:QC.warmGray, marginBottom:8, lineHeight:1.6, padding:"6px 10px", background:QC.warmWhite, borderLeft:`2px solid ${QC.lightSand}`, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>
+                      {boardAgo(c.latest.created_at)} · {c.latest.content}
+                    </div>
+                  )}
                   <button onClick={(e)=>handleJoin(e, c.id)} style={{ padding:"6px 14px", background: isMember ? C.white : (canEnter(c.required_badges, myBadges) ? C.orange : "#EEE6D9"), border: isMember ? `1.5px solid ${C.orange}` : "none", borderRadius:16, color: isMember ? C.orange : (canEnter(c.required_badges, myBadges) ? "#fff" : C.warmGray), fontSize:12, fontWeight:700, cursor:"pointer", fontFamily:"inherit" }}>
                     {isMember ? "参加中" : canEnter(c.required_badges, myBadges) ? "+ 参加する" : <><LineIcon name="lock" size={12} /> 特典限定</>}
                   </button>
@@ -538,7 +557,26 @@ export const CommunitiesPage = ({ isPC, setPage }: { isPC?: boolean; setPage:(p:
   );
 };
 
-// ── コミュニティ詳細・チャットページ ─────────────────────────────────────
+// ── コミュニティ詳細・掲示板ページ ─────────────────────────────────────
+// 2026/12/01 掲示板をひらく (King「掲示板はもっと活発に動いてほしい」)
+//   これまで: 参加しないと中が読めない / 新しい書き込みは読み直さないと出ない / 古い順に 100 件で切れて、新しい書き込みが見えなくなる
+//   これから: 誰でも読める (創業メンバー限定の部屋だけは今までどおり参加者だけ) / 書き込みはその場で届く (Supabase Realtime) /
+//            新しい 100 件を出す / 参加していなくても、書き込むとそのまま参加になる
+//   読める範囲は RLS (20261201010000_board_open.sql) が決める。画面の判定は案内のためだけ。
+type BoardMsg = {
+  id: string; community_id: string; sender_id: string; content: string; created_at: string;
+  is_system?: boolean | null; is_hidden?: boolean | null; has_warning?: boolean | null;
+  sender_name?: string; sender_avatar?: string | null;
+};
+const BOARD_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+const boardTime = (iso: string) => {
+  const d = new Date(iso);
+  const sameDay = new Date().toDateString() === d.toDateString();
+  return sameDay
+    ? d.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+
 export const CommunityDetailPage = ({ isPC, setPage }: { isPC?: boolean; setPage:(p:string,d?:any)=>void }) => {
   const { communityId } = useParams();
   const navigate = useNavigate();
@@ -547,20 +585,47 @@ export const CommunityDetailPage = ({ isPC, setPage }: { isPC?: boolean; setPage
   const [isMember, setIsMember] = useState(false);
   const [myBadges, setMyBadges] = useState<Set<string>>(new Set());
   const [founderName, setFounderName] = useState<string | null>(null);
-  const [messages, setMessages] = useState<any[]>([]);
+  const [messages, setMessages] = useState<BoardMsg[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [warning, setWarning] = useState<{ types: string[]; original: string; masked: string } | null>(null);
   const [ngError, setNgError] = useState<string[] | null>(null);
   const [reportTarget, setReportTarget] = useState<any>(null);
   const [reportedIds, setReportedIds] = useState<Set<string>>(new Set());
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const profCache = useRef<Record<string, { display_name: string | null; avatar_url: string | null }>>({});
+
+  const locked = !!(community?.required_badges && community.required_badges.length);
+  const readable = !!community && (!locked || isMember);
+  const canWrite = !!user && !!community && (isMember || canEnter(community.required_badges, myBadges));
+
+  const ensureProfiles = async (ids: string[]) => {
+    const need = [...new Set(ids)].filter((id) => id && !profCache.current[id]);
+    if (!need.length) return;
+    const { data } = await supabase.from("profiles").select("id, display_name, avatar_url").in("id", need);
+    for (const p of (data || []) as { id: string; display_name: string | null; avatar_url: string | null }[]) profCache.current[p.id] = p;
+  };
+  const decorate = (m: BoardMsg): BoardMsg => ({
+    ...m,
+    sender_name: profCache.current[m.sender_id]?.display_name || "住民",
+    sender_avatar: profCache.current[m.sender_id]?.avatar_url || null,
+  });
+
+  const loadMessages = async (id: string) => {
+    // 新しい 100 件を取って、古い順に並べ直す (以前は古い順の 100 件で、101 件目からが見えなかった)
+    const { data } = await supabase.from("community_messages").select("*")
+      .eq("community_id", id).order("created_at", { ascending: false }).limit(100);
+    const rows = ((data || []) as BoardMsg[]).reverse();
+    await ensureProfiles(rows.map((m) => m.sender_id));
+    setMessages(rows.map(decorate));
+  };
 
   const fetchCommunity = async () => {
     if (!communityId) return;
     setLoading(true);
-    const { data: comm } = await supabase.from("communities").select("*").eq("id", communityId).single();
+    const { data: comm } = await supabase.from("communities").select("*").eq("id", communityId).maybeSingle();
     setCommunity(comm);
     // 2026/11/4: 住民がひらいた掲示板には、ひらいた人の名前を出す (運営の掲示板には出さない)
     setFounderName(null);
@@ -568,47 +633,59 @@ export const CommunityDetailPage = ({ isPC, setPage }: { isPC?: boolean; setPage
       const { data: founder } = await supabase.from("profiles").select("display_name, role").eq("id", comm.creator_id).maybeSingle();
       if (founder?.display_name && founder.role !== "admin") setFounderName(founder.display_name);
     }
+    let member = false;
     if (user) {
       const { data: mem } = await supabase.from("community_members").select("id").eq("community_id", communityId).eq("user_id", user.id).maybeSingle();
-      setIsMember(!!mem);
+      member = !!mem;
       const { data: badges } = await supabase.from("user_badges").select("badge_id").eq("user_id", user.id);
       setMyBadges(new Set((badges||[]).map((b:any)=>b.badge_id)));
-      if (mem) {
-        const { data: msgs } = await supabase
-          .from("community_messages")
-          .select("*")
-          .eq("community_id", communityId)
-          .order("created_at", { ascending: true })
-          .limit(100);
-        // 送信者プロフィール
-        const senderIds = [...new Set((msgs||[]).map((m:any)=>m.sender_id))];
-        const { data: profs } = senderIds.length ? await supabase.from("profiles").select("id, display_name, avatar_url").in("id", senderIds) : { data: [] };
-        const profMap = Object.fromEntries((profs||[]).map((p:any)=>[p.id, p]));
-        setMessages((msgs||[]).map((m:any) => ({ ...m, sender_name: profMap[m.sender_id]?.display_name || "ユーザー", sender_avatar: profMap[m.sender_id]?.avatar_url })));
-      }
     }
+    setIsMember(member);
+    const isLocked = !!(comm?.required_badges && comm.required_badges.length);
+    if (comm && (!isLocked || member)) await loadMessages(communityId);
+    else setMessages([]);
     setLoading(false);
   };
 
   useEffect(() => { fetchCommunity(); }, [communityId, user?.id]);
-  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+
+  // 新しい書き込みを、その場で受け取る (読める人だけ。RLS が届く範囲を決める)
+  useEffect(() => {
+    if (!communityId || !readable) return;
+    const ch = supabase.channel(`board:${communityId}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "community_messages", filter: `community_id=eq.${communityId}` },
+        async (payload) => {
+          const m = payload.new as BoardMsg;
+          if (!m?.id || m.is_hidden) return;
+          await ensureProfiles([m.sender_id]);
+          setMessages((prev) => prev.some((x) => x.id === m.id) ? prev : [...prev, decorate(m)]);
+        })
+      .subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, [communityId, readable]);
+
+  // いちばん下 (新しい書き込み) を見せる。ページ全体は動かさず、一覧の中だけを送る
+  useEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages.length]);
 
   const handleJoin = async () => {
-    if (!user || !communityId) { setPage("signup"); return; }
+    if (!user || !communityId) { navigate(`/login?returnTo=${encodeURIComponent(`/community/${communityId}`)}`); return; }
     // 限定コミュニティはバッジ必須 (RLS が最終防衛線・ここは案内のみ)
     if (community && !canEnter(community.required_badges, myBadges)) return;
     const { error } = await supabase.from("community_members").insert({ community_id: communityId, user_id: user.id });
-    if (error) return;
+    if (error && error.code !== "23505") return;
     setIsMember(true);
-    fetchCommunity();
+    if (locked) await loadMessages(communityId);
   };
 
   const handleLeave = async () => {
     if (!user || !communityId) return;
-    if (!confirm("このコミュニティから退出しますか？")) return;
+    if (!confirm("この広場から抜けますか。書き込みはそのまま残ります。")) return;
     await supabase.from("community_members").delete().eq("community_id", communityId).eq("user_id", user.id);
     setIsMember(false);
-    setMessages([]);
+    if (locked) setMessages([]);
   };
 
   const handleReport = async (reason:string, detail:string) => {
@@ -629,6 +706,24 @@ export const CommunityDetailPage = ({ isPC, setPage }: { isPC?: boolean; setPage
     setReportTarget(null);
   };
 
+  // 書き込む。まだ参加していなければ、そのまま参加になる (入口の「参加する」を押さなくても話せるように)
+  const post = async (content: string, hasWarning: boolean): Promise<boolean> => {
+    if (!user || !communityId) return false;
+    if (!isMember) {
+      const { error: je } = await supabase.from("community_members").insert({ community_id: communityId, user_id: user.id });
+      if (je && je.code !== "23505") { setSendError("書き込めませんでした。少し時間をおいて、もう一度お試しください。"); return false; }
+      setIsMember(true);
+    }
+    const { data, error } = await supabase.from("community_messages")
+      .insert({ community_id: communityId, sender_id: user.id, content, has_warning: hasWarning })
+      .select("*").single();
+    if (error || !data) { setSendError("書き込めませんでした。少し時間をおいて、もう一度お試しください。"); return false; }
+    await ensureProfiles([user.id]);
+    const m = decorate(data as BoardMsg);
+    setMessages((prev) => prev.some((x) => x.id === m.id) ? prev : [...prev, m]);
+    return true;
+  };
+
   // 2026/7/27 二重送信バグ修正: sending は React state のため、setSending(true) が反映される前に
   //   2回目のイベント(日本語IMEの変換確定Enter→送信Enter 等)が入ると素通りしてしまう。
   //   同期的に立つ ref で確実にブロックする。
@@ -637,171 +732,178 @@ export const CommunityDetailPage = ({ isPC, setPage }: { isPC?: boolean; setPage
     if (!input.trim() || !user || !communityId || sending) return;
     if (sendingRef.current) return;
     sendingRef.current = true;
+    setSendError(null);
     try {
+      // NGワード検出（暴言・誹謗中傷など）
+      const ng = detectNGWords(input);
+      if (ng.found) { setNgError(ng.words); return; }
 
-    // NGワード検出（暴言・誹謗中傷など）
-    const ng = detectNGWords(input);
-    if (ng.found) {
-      setNgError(ng.words);
-      return;
-    }
-
-    const detection = detectContacts(input);
-    if (detection.found) {
-      if (warning && warning.original === input) {
-        setSending(true);
-        await supabase.from("community_messages").insert({
-          community_id: communityId, sender_id: user.id, content: warning.masked, has_warning: true,
-        });
-        setInput(""); setWarning(null);
-        await fetchCommunity();
-        setSending(false);
+      const detection = detectContacts(input);
+      if (detection.found) {
+        if (warning && warning.original === input) {
+          setSending(true);
+          if (await post(warning.masked, true)) { setInput(""); setWarning(null); }
+          setSending(false);
+          return;
+        }
+        setWarning({ types: detection.types, original: input, masked: detection.masked });
         return;
       }
-      setWarning({ types: detection.types, original: input, masked: detection.masked });
-      return;
-    }
-    setSending(true);
-    await supabase.from("community_messages").insert({
-      community_id: communityId, sender_id: user.id, content: input, has_warning: false,
-    });
-    setInput(""); setWarning(null);
-    await fetchCommunity();
-    setSending(false);
+      setSending(true);
+      if (await post(input, false)) { setInput(""); setWarning(null); }
+      setSending(false);
     } finally { sendingRef.current = false; }
   };
 
-  if (loading) return <div style={{ padding:40, textAlign:"center", color:C.warmGray }}>読み込み中...</div>;
-  if (!community) return <div style={{ padding:40, textAlign:"center", color:C.warmGray }}>コミュニティが見つかりません</div>;
+  if (loading) return <div style={{ padding:"120px 20px", textAlign:"center", color:QC.warmGray, fontSize:13, fontFamily:QC_FONT_JP }}>読み込んでいます。</div>;
+  if (!community) return <div style={{ padding:"120px 20px", textAlign:"center", color:QC.warmGray, fontSize:13, fontFamily:QC_FONT_JP }}>この広場は見つかりませんでした。</div>;
 
-  const pinnedMsg = `ようこそ「${community.name}」へ！\nイベント開催の方は「イベント」ページから投稿をお願いします。\nQocca内の商品紹介はOK！外部サイト誘導・個人連絡先交換は禁止です。`;
+  const returnHere = `/login?returnTo=${encodeURIComponent(`/community/${community.id}`)}`;
+  const quietBtn = (primary: boolean): React.CSSProperties => ({
+    padding: "10px 26px", borderRadius: 999, cursor: "pointer", fontFamily: QC_FONT_JP, fontSize: 13, fontWeight: 500, letterSpacing: 0.4,
+    background: primary ? QC.terracotta : "transparent", color: primary ? QC.warmWhite : QC.softBrown,
+    border: `1px solid ${primary ? QC.terracotta : QC.softBrown}`, transition: `opacity 0.8s ${BOARD_EASE}`,
+  });
 
   return (
-    <div style={{ paddingTop: isPC ? 0 : 60, padding: isPC ? 0 : "60px 0 80px", maxWidth: 800, margin:"0 auto" }}>
+    <div style={{ padding: isPC ? "24px 0 80px" : "72px 0 96px", maxWidth: 760, margin:"0 auto", fontFamily: QC_FONT_JP }}>
       {/* ヘッダー */}
-      <div style={{ background:`linear-gradient(135deg, ${C.dark}, ${C.darkBrown})`, padding: isPC ? "24px 28px" : "16px", borderRadius: isPC ? 16 : 0, marginBottom:0, color:C.white, display:"flex", alignItems:"center", gap:14 }}>
-        <button onClick={()=>navigate("/communities")} style={{ background:"rgba(255,255,255,0.15)", border:"none", borderRadius:8, width:32, height:32, color:"#fff", fontSize:16, cursor:"pointer", flexShrink:0 }}>←</button>
-        <div style={{ width:48, height:48, borderRadius:12, background:"rgba(255,255,255,0.15)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:26, flexShrink:0 }}>{community.icon || <LineIcon name="paw" size={26} />}</div>
+      <div style={{ padding: isPC ? "8px 8px 20px" : "8px 16px 18px", display:"flex", alignItems:"flex-start", gap:14, borderBottom:`1px solid ${QC.lightSand}` }}>
+        <button onClick={()=>navigate("/communities")} aria-label="広場の一覧へ" style={{ background:"transparent", border:`1px solid ${QC.lightSand}`, borderRadius:999, width:34, height:34, color:QC.warmGray, fontSize:14, cursor:"pointer", flexShrink:0 }}>←</button>
         <div style={{ flex:1, minWidth:0 }}>
-          <div style={{ display:"flex", alignItems:"center", gap:6 }}>
-            <div style={{ fontSize:16, fontWeight:900, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{community.name}</div>
-            {community.is_official && <span style={{ fontSize:9, padding:"1px 6px", borderRadius:4, background:C.orange, color:"#fff", fontWeight:800 }}>公式</span>}
-            {lockLabel(community.required_badges) && <span style={{ fontSize:9, padding:"1px 6px", borderRadius:4, background:"#F3E5F5", color:"#AB47BC", fontWeight:800, flexShrink:0 }}><LineIcon name="lock" size={9} /> {lockLabel(community.required_badges)}</span>}
+          <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap" }}>
+            <h1 style={{ margin:0, fontSize:18, fontWeight:500, color:QC.charcoal, letterSpacing:"0.04em", lineHeight:1.5 }}>{community.name}</h1>
+            {community.is_official && <span style={{ fontSize:10, padding:"1px 8px", borderRadius:999, border:`1px solid ${QC.sage}`, color:QC.mutedGreen }}>運営</span>}
+            {lockLabel(community.required_badges) && <span style={{ fontSize:10, padding:"1px 8px", borderRadius:999, border:`1px solid ${QC.lightSand}`, color:QC.warmGray }}><LineIcon name="lock" size={9} /> {lockLabel(community.required_badges)}</span>}
           </div>
-          <div style={{ fontSize:11, color:"rgba(255,255,255,0.7)" }}>{community.category} · <LineIcon name="people" size={11} /> {community.member_count || 0}人</div>
+          <div style={{ fontSize:11.5, color:QC.warmGray, marginTop:4, letterSpacing:0.3 }}>{community.category} · {community.member_count || 0} 人が参加</div>
+          {founderName && (
+            <div style={{ fontSize:12, color:QC.warmGray, marginTop:6, lineHeight:1.7 }}>
+              {community.creator_id === user?.id ? "あなたがひらいた広場です。" : (
+                <><span onClick={()=>navigate(`/user/${community.creator_id}`)} style={{ color:QC.softBrown, cursor:"pointer", textDecoration:"underline", textUnderlineOffset:3 }}>{founderName}</span> さんがひらいた広場です。</>
+              )}
+            </div>
+          )}
+          {community.description && <p style={{ fontSize:12.5, color:QC.warmGray, lineHeight:1.9, margin:"8px 0 0" }}>{community.description}</p>}
         </div>
         {isMember && (
-          <button onClick={handleLeave} style={{ padding:"6px 12px", background:"rgba(255,255,255,0.15)", border:"1px solid rgba(255,255,255,0.3)", borderRadius:14, color:"#fff", fontSize:11, fontWeight:700, cursor:"pointer", fontFamily:"inherit" }}>退出</button>
+          <button onClick={handleLeave} style={{ padding:"5px 12px", background:"transparent", border:`1px solid ${QC.lightSand}`, borderRadius:999, color:QC.warmGray, fontSize:11, cursor:"pointer", fontFamily:QC_FONT_JP, flexShrink:0 }}>抜ける</button>
         )}
       </div>
 
-      {founderName && (
-        <div style={{ background:C.white, padding:"10px 16px", borderBottom:`1px solid ${C.border}`, fontSize:12, color:C.warmGray, lineHeight:1.6 }}>
-          {community.creator_id === user?.id ? "あなたがひらいた広場です。" : (
-            <>
-              <span onClick={()=>navigate(`/user/${community.creator_id}`)} style={{ color:C.dark, cursor:"pointer", textDecoration:"underline" }}>{founderName}</span> さんがひらいた広場です。
-            </>
-          )}
-        </div>
-      )}
-      {community.description && (
-        <div style={{ background:C.white, padding:"12px 16px", borderBottom:`1px solid ${C.border}`, fontSize:12, color:"#555", lineHeight:1.6 }}>{community.description}</div>
-      )}
-
-      {!isMember ? (
-        <div style={{ padding:"40px 20px", textAlign:"center", background:C.white, borderRadius: isPC ? 16 : 0, marginTop: isPC ? 12 : 0 }}>
+      {!readable ? (
+        <div style={{ padding:"64px 20px", textAlign:"center" }}>
           {canEnter(community.required_badges, myBadges) ? (
             <>
-              <div style={{ fontSize:14, color:C.warmGray, marginBottom:14 }}>このコミュニティに参加するとチャットに参加できます</div>
-              <button onClick={handleJoin} style={{ padding:"12px 32px", background:C.orange, border:"none", borderRadius:12, color:"#fff", fontWeight:800, fontSize:15, cursor:"pointer", fontFamily:"inherit" }}>+ 参加する</button>
+              <p style={{ fontSize:13, color:QC.warmGray, lineHeight:2, margin:"0 0 20px" }}>この広場は、参加した方だけが読めます。</p>
+              <button onClick={handleJoin} style={quietBtn(true)}>参加する</button>
             </>
           ) : (
             <>
-              <div style={{ fontSize:32, marginBottom:10 }}><LineIcon name="lock" size={32} strokeWidth={1} /></div>
-              <div style={{ fontSize:14, fontWeight:700, color:C.dark, marginBottom:8 }}>{lockLabel(community.required_badges)}のコミュニティです</div>
-              <div style={{ fontSize:12, color:C.warmGray, lineHeight:1.8, marginBottom:14 }}>
+              <div style={{ marginBottom:12, color:QC.warmGray }}><LineIcon name="lock" size={28} strokeWidth={1} /></div>
+              <p style={{ fontSize:14, fontWeight:500, color:QC.charcoal, margin:"0 0 10px" }}>{lockLabel(community.required_badges)}の広場です</p>
+              <p style={{ fontSize:12, color:QC.warmGray, lineHeight:2, margin:"0 0 20px" }}>
                 クラウドファンディングで Qocca の創業を支えてくださった方だけが入れる部屋です。<br/>
                 特典コードをお持ちの方は、引き換え後にご参加いただけます。
-              </div>
-              <button onClick={()=>{ setPage("redeem"); navigate("/redeem"); }} style={{ padding:"10px 24px", background:C.white, border:`1.5px solid ${C.orange}`, borderRadius:12, color:C.orange, fontWeight:800, fontSize:13, cursor:"pointer", fontFamily:"inherit" }}>特典コードを引き換える</button>
+              </p>
+              <button onClick={()=>{ if (!user) { navigate(returnHere); return; } setPage("redeem"); navigate("/redeem"); }} style={quietBtn(false)}>特典コードを引き換える</button>
             </>
           )}
         </div>
       ) : (
         <>
-          {/* ピン留め固定メッセージ */}
-          <div style={{ background:"#FFF8E1", padding:"12px 16px", borderBottom:`1px solid ${C.border}`, fontSize:11, color:"#996200", lineHeight:1.6, whiteSpace:"pre-wrap" }}>{pinnedMsg}</div>
+          {/* 広場の決まり */}
+          <p style={{ margin:0, padding:"12px 16px", fontSize:11.5, color:QC.warmGray, lineHeight:1.9, background:QC.cream, borderBottom:`1px solid ${QC.lightSand}` }}>
+            うちの子のこと、気軽に話してください。Qocca の作品の紹介は大丈夫です。外のサイトへの誘いや、連絡先の交換はご遠慮ください。イベントのお知らせは「イベント」から。
+          </p>
 
-          {/* メッセージ一覧 */}
-          <div style={{ padding:"16px", minHeight:300, maxHeight: isPC ? 500 : "60vh", overflowY:"auto", display:"flex", flexDirection:"column", gap:12, background:"#FAFAF8" }}>
+          {/* 書き込み */}
+          <div ref={listRef} style={{ padding:"20px 16px", minHeight:280, maxHeight: isPC ? 520 : "58vh", overflowY:"auto", display:"flex", flexDirection:"column", gap:16, background:QC.warmWhite }}>
             {messages.length === 0 ? (
-              <div style={{ textAlign:"center", color:C.warmGray, fontSize:12, padding:"30px 0" }}>まだ誰も話していません<br/>あなたの最初のひとことから、この部屋がはじまります</div>
-            ) : messages.map(m => (
-              <div key={m.id} style={{ display:"flex", justifyContent: m.sender_id === user?.id ? "flex-end" : "flex-start", gap:8 }}>
-                {m.sender_id !== user?.id && (
-                  <div onClick={()=>setPage(`user/${m.sender_id}`)} style={{ width:32, height:32, borderRadius:"50%", background: m.sender_avatar ? `url(${m.sender_avatar}) center/cover` : C.orangePale, display:"flex", alignItems:"center", justifyContent:"center", fontSize:14, fontWeight:800, color:C.orange, flexShrink:0, cursor:"pointer" }}>{!m.sender_avatar && (m.sender_name||"?").charAt(0).toUpperCase()}</div>
-                )}
-                <div style={{ maxWidth:"75%" }}>
-                  {m.sender_id !== user?.id && <div style={{ fontSize:10, color:C.warmGray, marginBottom:2, marginLeft:2 }}>{m.sender_name}</div>}
-                  <div style={{
-                    padding:"10px 14px", borderRadius:14,
-                    background: m.sender_id === user?.id ? C.orange : C.white,
-                    color: m.sender_id === user?.id ? "#fff" : C.dark,
-                    border: m.sender_id !== user?.id ? `1px solid ${C.border}` : "none",
-                    borderBottomRightRadius: m.sender_id === user?.id ? 4 : 14,
-                    borderBottomLeftRadius: m.sender_id === user?.id ? 14 : 4,
-                    position:"relative",
-                  }}>
-                    <div style={{ fontSize:13, lineHeight:1.6, whiteSpace:"pre-wrap", wordBreak:"break-word" }}>{m.content}</div>
-                    <div style={{ fontSize:9, marginTop:4, opacity:0.5, textAlign:"right" }}>{new Date(m.created_at).toLocaleString("ja-JP", { hour:"2-digit", minute:"2-digit", month:"numeric", day:"numeric" })}</div>
-                  </div>
-                  {m.sender_id !== user?.id && (
-                    <div style={{ marginTop:2, marginLeft:2 }}>
-                      {reportedIds.has(m.id) ? (
-                        <span style={{ fontSize:10, color:C.warmGray }}><LineIcon name="check" size={10} /> 通報済み</span>
-                      ) : (
-                        <button onClick={()=>setReportTarget(m)} style={{ background:"none", border:"none", color:C.warmGray, fontSize:10, cursor:"pointer", padding:"2px 0", fontFamily:"inherit", textDecoration:"underline" }}><LineIcon name="warning" size={10} /> 通報</button>
-                      )}
-                    </div>
+              <div style={{ textAlign:"center", color:QC.warmGray, fontSize:12.5, lineHeight:2, padding:"40px 0" }}>まだ誰も話していません。<br/>最初のひとことから、この広場がはじまります。</div>
+            ) : messages.map(m => {
+              const mine = m.sender_id === user?.id;
+              return (
+                <div key={m.id} style={{ display:"flex", justifyContent: mine ? "flex-end" : "flex-start", gap:10 }}>
+                  {!mine && (
+                    <div onClick={()=>setPage(`user/${m.sender_id}`)} style={{ width:32, height:32, borderRadius:"50%", background: m.sender_avatar ? `url(${m.sender_avatar}) center/cover` : QC.cream, border:`1px solid ${QC.lightSand}`, display:"flex", alignItems:"center", justifyContent:"center", fontSize:12, color:QC.softBrown, flexShrink:0, cursor:"pointer" }}>{!m.sender_avatar && (m.sender_name||"?").charAt(0)}</div>
                   )}
+                  <div style={{ maxWidth:"78%", minWidth:0 }}>
+                    {!mine && (
+                      <div style={{ fontSize:11, color:QC.warmGray, marginBottom:4, marginLeft:2, display:"flex", alignItems:"center", gap:8 }}>
+                        <span onClick={()=>setPage(`user/${m.sender_id}`)} style={{ cursor:"pointer" }}>{m.sender_name}</span>
+                        {m.is_system && <span style={{ fontSize:10, color:QC.mutedGreen }}>運営からの問いかけ</span>}
+                      </div>
+                    )}
+                    <div style={{
+                      padding:"10px 14px", borderRadius:14,
+                      background: mine ? QC.cream : m.is_system ? "rgba(168, 181, 158, 0.14)" : QC.warmWhite,
+                      color: QC.charcoal,
+                      border: `1px solid ${mine ? QC.lightSand : m.is_system ? QC.sage : QC.lightSand}`,
+                      borderBottomRightRadius: mine ? 4 : 14,
+                      borderBottomLeftRadius: mine ? 14 : 4,
+                    }}>
+                      <div style={{ fontSize:13.5, lineHeight:1.8, whiteSpace:"pre-wrap", wordBreak:"break-word" }}>{m.content}</div>
+                      <div style={{ fontSize:10, marginTop:4, color:QC.warmGray, opacity:0.8, textAlign:"right" }}>{boardTime(m.created_at)}</div>
+                    </div>
+                    {!mine && user && !m.is_system && (
+                      <div style={{ marginTop:3, marginLeft:2 }}>
+                        {reportedIds.has(m.id) ? (
+                          <span style={{ fontSize:10, color:QC.warmGray }}>通報しました</span>
+                        ) : (
+                          <button onClick={()=>setReportTarget(m)} style={{ background:"none", border:"none", color:QC.warmGray, fontSize:10, cursor:"pointer", padding:"2px 0", fontFamily:QC_FONT_JP, textDecoration:"underline", textUnderlineOffset:3, opacity:0.7 }}>通報</button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
-            <div ref={messagesEndRef}/>
+              );
+            })}
           </div>
 
           {/* NGワード警告（送信ブロック） */}
           {ngError && (
-            <div style={{ padding:"12px 16px", background:"#FFCDD2", borderTop:`1px solid #E57373` }}>
-              <div style={{ fontSize:12, fontWeight:800, color:"#B71C1C", marginBottom:6 }}><LineIcon name="ban" size={12} /> 不適切な表現が含まれています</div>
-              <div style={{ fontSize:11, color:"#666", marginBottom:8, lineHeight:1.5 }}>暴言・誹謗中傷・差別的な発言はコミュニティガイドラインに違反します。表現を変更してください。</div>
-              <button onClick={()=>setNgError(null)} style={{ width:"100%", padding:"8px", background:C.white, border:`1.5px solid ${C.border}`, borderRadius:8, fontSize:12, fontWeight:700, cursor:"pointer", fontFamily:"inherit", color:C.dark }}>修正する</button>
+            <div style={{ padding:"12px 16px", background:QC.cream, borderTop:`1px solid ${QC.terracotta}` }}>
+              <div style={{ fontSize:12, fontWeight:500, color:QC.terracotta, marginBottom:6 }}>このままでは書き込めない言葉が含まれています。</div>
+              <div style={{ fontSize:11.5, color:QC.warmGray, marginBottom:8, lineHeight:1.8 }}>暴言・誹謗中傷・差別的な言葉は、広場の決まりで書き込めません。言い方を変えてみてください。</div>
+              <button onClick={()=>setNgError(null)} style={{ ...quietBtn(false), width:"100%", padding:"8px" }}>書き直す</button>
             </div>
           )}
 
-          {/* 警告 */}
+          {/* 連絡先の警告 */}
           {warning && (
-            <div style={{ padding:"12px 16px", background:"#FFE5E5", borderTop:`1px solid #FFB3B3` }}>
-              <div style={{ fontSize:12, fontWeight:800, color:"#C62828", marginBottom:6 }}><LineIcon name="warning" size={12} /> 連絡先・外部誘導が含まれています ({warning.types.join(", ")})</div>
-              <div style={{ fontSize:11, color:"#666", marginBottom:8, lineHeight:1.5 }}>コミュニティでの個人連絡先交換は禁止です。<br/>取引はQocca内で完結してください。</div>
-              <div style={{ display:"flex", gap:6 }}>
-                <button onClick={()=>setWarning(null)} style={{ flex:1, padding:"8px", background:C.white, border:`1.5px solid ${C.border}`, borderRadius:8, fontSize:12, fontWeight:700, cursor:"pointer", fontFamily:"inherit", color:C.dark }}>修正する</button>
-                <button onClick={handleSend} style={{ flex:1, padding:"8px", background:"#FFB3B3", border:"none", borderRadius:8, fontSize:12, fontWeight:700, cursor:"pointer", fontFamily:"inherit", color:"#fff" }}>***でマスク送信</button>
+            <div style={{ padding:"12px 16px", background:QC.cream, borderTop:`1px solid ${QC.terracotta}` }}>
+              <div style={{ fontSize:12, fontWeight:500, color:QC.terracotta, marginBottom:6 }}>連絡先や外のサイトへの誘いが含まれています ({warning.types.join(", ")})</div>
+              <div style={{ fontSize:11.5, color:QC.warmGray, marginBottom:8, lineHeight:1.8 }}>広場での連絡先の交換はご遠慮ください。取引は Qocca の中で。</div>
+              <div style={{ display:"flex", gap:8 }}>
+                <button onClick={()=>setWarning(null)} style={{ ...quietBtn(false), flex:1, padding:"8px" }}>書き直す</button>
+                <button onClick={handleSend} style={{ ...quietBtn(true), flex:1, padding:"8px" }}>伏せ字にして書き込む</button>
               </div>
             </div>
           )}
 
+          {sendError && <p style={{ margin:0, padding:"8px 16px", fontSize:11.5, color:QC.terracotta, background:QC.warmWhite }}>{sendError}</p>}
+
           {/* 入力欄 */}
-          <div style={{ padding:"12px 16px", borderTop:`1px solid ${C.border}`, display:"flex", gap:8, background:C.white }}>
-            <input
-              value={input}
-              onChange={e=>{setInput(e.target.value); if (warning) setWarning(null); if (ngError) setNgError(null);}}
-              onKeyDown={e=>{ /* 日本語IMEの変換確定Enterで送信されないよう isComposing を見る */ if (e.key === "Enter" && !e.shiftKey && !sending && !e.nativeEvent.isComposing) { e.preventDefault(); handleSend(); } }}
-              placeholder="メッセージを入力..."
-              disabled={sending}
-              style={{ flex:1, padding:"10px 12px", borderRadius:10, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
-            <button onClick={handleSend} disabled={!input.trim() || sending} style={{ padding:"10px 16px", background: !input.trim() || sending ? "#ccc" : C.orange, border:"none", borderRadius:10, color:"#fff", fontWeight:800, fontSize:13, cursor: !input.trim() || sending ? "not-allowed" : "pointer", fontFamily:"inherit" }}>{sending ? "..." : "送信"}</button>
-          </div>
+          {!user ? (
+            <div style={{ padding:"18px 16px", borderTop:`1px solid ${QC.lightSand}`, background:QC.warmWhite, display:"flex", alignItems:"center", justifyContent:"space-between", gap:12, flexWrap:"wrap" }}>
+              <span style={{ fontSize:12.5, color:QC.warmGray }}>書き込むには、ログインを。</span>
+              <button onClick={()=>navigate(returnHere)} style={quietBtn(true)}>ログインする</button>
+            </div>
+          ) : canWrite ? (
+            <div style={{ padding:"12px 16px", borderTop:`1px solid ${QC.lightSand}`, background:QC.warmWhite }}>
+              <div style={{ display:"flex", gap:8 }}>
+                <input
+                  value={input}
+                  onChange={e=>{setInput(e.target.value); if (warning) setWarning(null); if (ngError) setNgError(null); if (sendError) setSendError(null);}}
+                  onKeyDown={e=>{ /* 日本語IMEの変換確定Enterで送信されないよう isComposing を見る */ if (e.key === "Enter" && !e.shiftKey && !sending && !e.nativeEvent.isComposing) { e.preventDefault(); handleSend(); } }}
+                  placeholder={isMember ? "ひとこと書く" : "ひとこと書く (書き込むと、この広場に参加します)"}
+                  disabled={sending}
+                  style={{ flex:1, minWidth:0, padding:"10px 14px", borderRadius:999, border:`1px solid ${QC.lightSand}`, background:QC.warmWhite, color:QC.charcoal, fontSize:13.5, fontFamily:QC_FONT_JP, outline:"none", boxSizing:"border-box" }}/>
+                <button onClick={handleSend} disabled={!input.trim() || sending} style={{ ...quietBtn(true), padding:"10px 18px", opacity: !input.trim() || sending ? 0.45 : 1, cursor: !input.trim() || sending ? "default" : "pointer" }}>{sending ? "送っています" : "送る"}</button>
+              </div>
+            </div>
+          ) : null}
         </>
       )}
       {reportTarget && <ReportMessageModal target={reportTarget} onClose={()=>setReportTarget(null)} onReport={handleReport}/>}
