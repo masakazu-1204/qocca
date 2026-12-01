@@ -8,7 +8,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { C, QC } from "../constants/theme";
 import { supabase } from "../supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
-import { BLOG_CATS } from "../constants/data";
+import { BLOG_CATS, RESIDENT_BLOG_CATS } from "../constants/data";
 import CommentModal from "../components/CommentModal";
 import { CrowdfundingBanner } from "../components/CrowdfundingBanner";
 import { FloatingBackButton } from "../components/FloatingBackButton";
@@ -25,6 +25,8 @@ type BlogPost = {
   cover_image_url?: string | null; tags?: string[] | null;
   likes_count?: number; views_count?: number; created_at?: string;
   author_id?: string; authorName?: string; authorAvatar?: string | null;
+  /** 2026/12/01: 住民が自分で書いた記事 (運営・自動ブログではない) */
+  isResident?: boolean;
 };
 /** gallery_posts_public のうち この画面が参照する列 + 表示用に付与する名前 */
 type GalleryPost = {
@@ -66,7 +68,7 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
   const [likedPosts, setLikedPosts] = useState<Record<string, boolean>>({});
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentTarget, setCommentTarget] = useState<{ type: CommentTargetType; id: string; ownerId: string } | null>(null);
-  const [form, setForm] = useState({ title:"", content:"", category:"story", tags:"" });
+  const [form, setForm] = useState({ title:"", content:"", category:"diary", tags:"" });
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreview, setCoverPreview] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -82,13 +84,14 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
       .order("created_at", { ascending: false });
     if (!error && data) {
       const authorIds = [...new Set(data.map(p => p.author_id))];
-      const { data: profiles } = await supabase.from("profiles").select("id, display_name, avatar_url").in("id", authorIds);
-      const profMap: Record<string, { id: string; display_name?: string | null; avatar_url?: string | null }> = {};
+      const { data: profiles } = await supabase.from("profiles").select("id, display_name, avatar_url, role").in("id", authorIds);
+      const profMap: Record<string, { id: string; display_name?: string | null; avatar_url?: string | null; role?: string | null }> = {};
       (profiles || []).forEach(p => { profMap[p.id] = p; });
       setPosts(data.map(p => ({
         ...p,
         authorName: profMap[p.author_id]?.display_name || "ユーザー",
         authorAvatar: profMap[p.author_id]?.avatar_url || "",
+        isResident: !p.ai_generated && profMap[p.author_id]?.role !== "admin",
       })));
     }
     if (user) {
@@ -172,7 +175,7 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
       published: true,
     });
     setShowWrite(false);
-    setForm({ title:"", content:"", category:"story", tags:"" });
+    setForm({ title:"", content:"", category:"diary", tags:"" });
     setCoverFile(null);
     setCoverPreview("");
     setSubmitting(false);
@@ -194,9 +197,21 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
 
   const openPost = openViewPost;
 
-  const filtered = posts.filter(p => cat === "all" || p.category === cat);
+  // 2026/12/01 住民の記事を主役に (King「ブログも書いてほしい」): 住民の記事は 86 本中 2 本で、自動ブログに埋もれていた。
+  //   「住民の便り」の札を先頭に置き、「すべて」のときは一覧の上に住民の記事だけを並べる。
+  const residentPosts = posts.filter(p => p.isResident);
+  const filtered = cat === "residents" ? residentPosts
+    : posts.filter(p => (cat === "all" || p.category === cat) && !(cat === "all" && p.isResident));
   // 記事が 1 本以上あるカテゴリだけを絞り込みに出す (空の札を押して何も出ない、を無くす)
-  const filterCats = BLOG_CATS.filter(c => c.id === "all" || posts.some(p => p.category === c.id));
+  const filterCats = [
+    ...BLOG_CATS.filter(c => c.id === "all"),
+    ...(residentPosts.length ? [{ id: "residents", label: "住民の便り" }] : []),
+    ...BLOG_CATS.filter(c => c.id !== "all" && posts.some(p => p.category === c.id)),
+  ];
+  const openWrite = () => {
+    if (!user) { navigate(`/login?returnTo=${encodeURIComponent("/blog")}`); return; }
+    setShowWrite(true);
+  };
   const blogCatLabel = (c?: string | null) => BLOG_CATS.find(bc => bc.id === c)?.label || "";
 
   // 記事詳細ビュー
@@ -263,10 +278,10 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
         <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
           <div>
             <h1 style={{ fontSize:22, fontWeight:900, color:C.dark, marginBottom:4 }}><LineIcon name="note" size={20} /> ペットブログ</h1>
-            <p style={{ fontSize:12, color:C.warmGray }}>ペットの豆知識やクリエイターの裏側をチェック</p>
+            <p style={{ fontSize:12, color:C.warmGray }}>住民のうちの子日記と、街の読みもの</p>
           </div>
-          {user && (
-            <button onClick={()=>setShowWrite(true)} style={{
+          {(
+            <button onClick={openWrite} style={{
               padding:"10px 14px", background:QC.terracotta, border:"none", borderRadius:12,
               color:QC.warmWhite, fontWeight:800, fontSize:12, cursor:"pointer"
             }}><LineIcon name="pencil" size={12} /> 書く</button>
@@ -316,13 +331,13 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
             <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, marginBottom:12 }}>
               <select value={form.category} onChange={e=>setForm(p=>({...p,category:e.target.value}))}
                 style={{ padding:"10px 12px", borderRadius:10, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", background:C.white }}>
-                {BLOG_CATS.filter(c=>c.id!=="all" && c.id!=="general").map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+                {RESIDENT_BLOG_CATS.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
               <input value={form.tags} onChange={e=>setForm(p=>({...p,tags:e.target.value}))} placeholder="タグ（カンマ区切り）"
                 style={{ padding:"10px 12px", borderRadius:10, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
             </div>
             <div style={{ marginBottom:16 }}>
-              <textarea value={form.content} onChange={e=>setForm(p=>({...p,content:e.target.value}))} rows={10} placeholder="記事の内容を書いてください..."
+              <textarea value={form.content} onChange={e=>setForm(p=>({...p,content:e.target.value}))} rows={10} placeholder={"うちの子の今日のこと。長くなくて大丈夫です。\n写真を 1 枚、上に置くこともできます。"}
                 style={{ width:"100%", padding:"12px", borderRadius:10, border:`1.5px solid ${C.border}`, fontSize:14, fontFamily:"inherit", outline:"none", resize:"vertical", boxSizing:"border-box", lineHeight:1.8 }}/>
             </div>
             <button disabled={!form.title||!form.content||submitting} onClick={handlePublish} style={{
@@ -330,6 +345,42 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
               border:"none", borderRadius:12, color:QC.warmWhite, fontWeight:800, fontSize:15, cursor:(!form.title||!form.content||submitting)?"not-allowed":"pointer"
             }}>{submitting ? "投稿中..." : <><LineIcon name="note" size={15} /> 公開する</>}</button>
           </div>
+        </div>
+      )}
+
+      {/* 住民の便り (「すべて」のときだけ。運営・自動ブログより先に) */}
+      {!loading && cat === "all" && (
+        <div style={{ padding:"24px 16px 8px" }}>
+          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", gap:12, marginBottom:14, flexWrap:"wrap" }}>
+            <div>
+              <div style={{ fontSize:15, fontWeight:500, color:QC.charcoal, letterSpacing:"0.04em" }}>住民の便り</div>
+              <div style={{ fontSize:11.5, color:QC.warmGray, marginTop:4 }}>街に暮らす人が書いた、うちの子のこと</div>
+            </div>
+            <button onClick={openWrite} style={{ background:"none", border:"none", padding:0, cursor:"pointer", fontSize:12, color:QC.softBrown, textDecoration:"underline", textUnderlineOffset:3, fontFamily:"inherit" }}>うちの子のことを書く</button>
+          </div>
+          {residentPosts.length === 0 ? (
+            <p style={{ fontSize:12.5, color:QC.warmGray, lineHeight:2, margin:0, padding:"16px", background:QC.warmWhite, border:`1px solid ${QC.lightSand}`, borderRadius:4 }}>
+              まだ住民の便りはありません。今日のうちの子のことを、ひとこと残してみませんか。
+            </p>
+          ) : (
+            <div style={{ display:"grid", gridTemplateColumns: isPC ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))", gap:12 }}>
+              {residentPosts.slice(0, isPC ? 6 : 4).map(post => (
+                <button key={post.id} type="button" onClick={()=>openPost(post)} style={{ textAlign:"left", padding:0, background:QC.warmWhite, border:`1px solid ${QC.lightSand}`, borderRadius:4, overflow:"hidden", cursor:"pointer", fontFamily:"inherit", minWidth:0 }}>
+                  <div style={{ width:"100%", aspectRatio:"4 / 3", background:QC.cream, overflow:"hidden" }}>
+                    {post.cover_image_url ? <img src={post.cover_image_url} alt="" loading="lazy" style={{ width:"100%", height:"100%", objectFit:"cover", display:"block" }}/> : null}
+                  </div>
+                  <div style={{ padding:"10px 12px 12px" }}>
+                    <div style={{ fontSize:13, color:QC.charcoal, lineHeight:1.6, overflow:"hidden", display:"-webkit-box", WebkitLineClamp:2, WebkitBoxOrient:"vertical" }}>{post.title}</div>
+                    <div style={{ fontSize:11, color:QC.warmGray, marginTop:6, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{post.authorName} さん{blogCatLabel(post.category) ? ` · ${blogCatLabel(post.category)}` : ""}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+          {residentPosts.length > (isPC ? 6 : 4) && (
+            <button onClick={()=>setCat("residents")} style={{ marginTop:12, background:"none", border:"none", padding:0, cursor:"pointer", fontSize:12, color:QC.softBrown, fontFamily:"inherit" }}>住民の便りをすべて見る</button>
+          )}
+          <div style={{ fontSize:15, fontWeight:500, color:QC.charcoal, letterSpacing:"0.04em", margin:"32px 0 0" }}>街の読みもの</div>
         </div>
       )}
 
@@ -342,7 +393,7 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
             <div style={{ fontSize:64, marginBottom:12, color:C.warmGray }}><LineIcon name="note" size={64} strokeWidth={1} /></div>
             <div style={{ fontSize:18, fontWeight:900, color:C.dark, marginBottom:8 }}>まだ記事がありません</div>
             <p style={{ fontSize:13, color:C.warmGray, marginBottom:20 }}>最初のブロガーになりませんか？</p>
-            {user && <button onClick={()=>setShowWrite(true)} style={{ padding:"12px 24px", background:QC.terracotta, border:"none", borderRadius:12, color:QC.warmWhite, fontWeight:800, cursor:"pointer" }}><LineIcon name="pencil" size={14} /> 記事を書く</button>}
+            {<button onClick={openWrite} style={{ padding:"12px 24px", background:QC.terracotta, border:"none", borderRadius:12, color:QC.warmWhite, fontWeight:800, cursor:"pointer" }}><LineIcon name="pencil" size={14} /> 記事を書く</button>}
           </div>
         ) : (
           <div style={{ display:"grid", gridTemplateColumns: isPC ? "repeat(2, 1fr)" : "1fr", gap:16 }}>

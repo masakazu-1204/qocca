@@ -33,14 +33,37 @@ export const HomeBlogSection = ({ setPage }: { setPage: (page: string) => void }
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const { data } = await supabase
-        .from("blog_posts")
-        .select("id, title, cover_image_url, category, created_at")
-        .eq("published", true)
-        .neq("post_type", "magazine") // 2026/7/16 特集Phase1: PW特集は「街の読みもの」に混ぜない (完全分離)
-        .order("created_at", { ascending: false })
-        .limit(3);
-      if (mounted) setPosts((data as BlogCard[]) || []);
+      const cols = "id, title, cover_image_url, category, created_at, author_id";
+      const since = new Date(Date.now() - 60 * 86400000).toISOString();
+      const [{ data }, { data: own }] = await Promise.all([
+        supabase
+          .from("blog_posts")
+          .select(cols)
+          .eq("published", true)
+          .neq("post_type", "magazine") // 2026/7/16 特集Phase1: PW特集は「街の読みもの」に混ぜない (完全分離)
+          .order("created_at", { ascending: false })
+          .limit(3),
+        // 2026/12/01: 住民が自分で書いた記事 (60 日以内) を先頭に 2 本まで。自動ブログに埋もれないように
+        supabase
+          .from("blog_posts")
+          .select(cols)
+          .eq("published", true)
+          .eq("ai_generated", false)
+          .neq("post_type", "magazine")
+          .gte("created_at", since)
+          .order("created_at", { ascending: false })
+          .limit(6),
+      ]);
+      let residents: BlogCard[] = [];
+      const ownRows = (own || []) as (BlogCard & { author_id: string })[];
+      if (ownRows.length) {
+        const { data: profs } = await supabase.from("profiles").select("id, role").in("id", [...new Set(ownRows.map((r) => r.author_id))]);
+        const admins = new Set((profs || []).filter((x: { role?: string | null }) => x.role === "admin").map((x: { id: string }) => x.id));
+        residents = ownRows.filter((r) => !admins.has(r.author_id)).slice(0, 2);
+      }
+      const ids = new Set(residents.map((r) => r.id));
+      const merged = [...residents, ...((data as BlogCard[]) || []).filter((r) => !ids.has(r.id))].slice(0, 3);
+      if (mounted) setPosts(merged);
     })();
     return () => { mounted = false; };
   }, []);

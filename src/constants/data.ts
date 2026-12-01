@@ -137,6 +137,19 @@ export const BLOG_CATS = [
   { id:"training", label:"しつけ" },
   { id:"goods", label:"グッズ" },
   { id:"story", label:"うちの子物語" },
+  // 2026/12/01: マイページの「ブログを書く」で選べる分類。ここに無かったので、記事に分類の名前が出ず、絞り込みにも出なかった
+  { id:"diary", label:"うちの子日記" },
+  { id:"review", label:"レビュー" },
+  { id:"memorial", label:"そらの子へ" },
+  { id:"other", label:"その他" },
+];
+// 住民が書くときに選べる分類 (マイページとブログの「書く」で同じものを出す)。自動ブログの分類 (philosophy など) は選ばせない
+export const RESIDENT_BLOG_CATS = [
+  { id:"diary", label:"うちの子日記" },
+  { id:"tips", label:"暮らしのコツ" },
+  { id:"review", label:"レビュー" },
+  { id:"memorial", label:"そらの子へ" },
+  { id:"other", label:"その他" },
 ];
 
 // ── 施設カテゴリ ──────────────────────────────────────────────────────
