@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { X, Heart, MessageCircle, Trash2, Send } from "lucide-react";
+import { FollowButton } from "./FollowButton";
 
 // Supabase クライアント（App.tsxと同じ値を使う）
 const supabase = createClient(
@@ -573,6 +574,8 @@ function CommentItem({
           <span style={{ fontSize: 11, color: TEXT_MUTED }}>
             {formatTime(comment.created_at)}
           </span>
+          {/* 2026/12/01: コメントした人をその場でフォロー (フォロー済み・自分には出ない) */}
+          <span style={{ marginLeft: "auto" }}><FollowButton userId={comment.user_id} variant="text" /></span>
         </div>
 
         {/* 返信バッジ */}

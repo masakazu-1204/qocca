@@ -18,6 +18,7 @@ import { AshiatoBalanceCard } from "../components/AshiatoBalanceCard";
 // 2026/7/6 あしあとUI第3弾: 装着装飾つきアバター
 import { DecoratedAvatar } from "../components/DecoratedAvatar";
 import { TitleChips } from "../components/TitleChips";
+import { FollowButton } from "../components/FollowButton";
 import { petLabelShort, petIcon } from "../constants/pets";
 import { useAuth } from "../contexts/AuthContext";
 import { supabase } from "../supabaseClient";
@@ -1690,14 +1691,18 @@ const ActivityDetailModal = ({ type, userId, onClose, setPage }: { type:string; 
       );
     }
     if (type === "following" || type === "followers") {
+      // 2026/12/01: 行の右にフォローボタン。フォロワー一覧でまだフォローしていない人には「フォローを返す」
       return (
-        <button key={item.id} onClick={()=>handleNavigate(`user/${item.id}`)} style={{ width:"100%", display:"flex", gap:12, padding:"12px", background:C.white, border:`1px solid ${C.border}`, borderRadius:12, cursor:"pointer", textAlign:"left", fontFamily:"inherit", alignItems:"center" }}>
-          <div style={{ width:40, height:40, borderRadius:"50%", background: item.avatar_url ? `url(${item.avatar_url}) center/cover` : C.orangePale, display:"flex", alignItems:"center", justifyContent:"center", fontSize:14, fontWeight:800, color:C.orange, flexShrink:0 }}>{!item.avatar_url && (item.display_name||"?").charAt(0).toUpperCase()}</div>
-          <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:13, fontWeight:700, color:C.dark }}>{item.display_name || "ユーザー"}</div>
-            {item.bio && <div style={{ fontSize:11, color:C.warmGray, marginTop:2, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{item.bio}</div>}
-          </div>
-        </button>
+        <div key={item.id} style={{ width:"100%", display:"flex", gap:12, padding:"12px", background:C.white, border:`1px solid ${C.border}`, borderRadius:12, alignItems:"center", boxSizing:"border-box" }}>
+          <button onClick={()=>handleNavigate(`user/${item.id}`)} style={{ flex:1, minWidth:0, display:"flex", gap:12, padding:0, background:"none", border:"none", cursor:"pointer", textAlign:"left", fontFamily:"inherit", alignItems:"center" }}>
+            <div style={{ width:40, height:40, borderRadius:"50%", background: item.avatar_url ? `url(${item.avatar_url}) center/cover` : C.orangePale, display:"flex", alignItems:"center", justifyContent:"center", fontSize:14, fontWeight:800, color:C.orange, flexShrink:0 }}>{!item.avatar_url && (item.display_name||"?").charAt(0).toUpperCase()}</div>
+            <div style={{ flex:1, minWidth:0 }}>
+              <div style={{ fontSize:13, fontWeight:700, color:C.dark }}>{item.display_name || "ユーザー"}</div>
+              {item.bio && <div style={{ fontSize:11, color:C.warmGray, marginTop:2, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{item.bio}</div>}
+            </div>
+          </button>
+          <FollowButton userId={item.id} back={type === "followers"} />
+        </div>
       );
     }
     return null;

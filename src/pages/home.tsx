@@ -25,6 +25,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { CrowdfundingBanner } from "../components/CrowdfundingBanner";
 // 2026/7/5 トップ改善①: ブログ最新記事セクション (既存ブログ機能の表示枠のみ・本体無変更)
 import { HomeBlogSection } from "../components/HomeBlogSection";
+import { HomeFollowingSection } from "../components/HomeFollowingSection";
 import type { FoundingCreator } from "../types";
 
 const HERO_IMAGES_CINEMA = [
@@ -3456,6 +3457,8 @@ export const HomePage = ({ setPage, listings, liked: _liked, onLike: _onLike, on
       <Reveal><SectionFirstStep /></Reveal>
       {/* 2026/10/11 今週のお題: 週替わりの貼り紙。お題が無い週は出ない */}
       <Reveal><SectionWeeklyTheme /></Reveal>
+      {/* 2026/12/01 フォロー中の人の近況 (ログイン中だけ)。フォローが少ない人には「街の住民に、会いに行く」 */}
+      <Reveal><HomeFollowingSection /></Reveal>
       {/* 2026/11/10 商店街の特集 (冬の贈りもの)。期間を過ぎると出ない */}
       <Reveal><SectionFeatureInvite listings={listings} /></Reveal>
       {/* 依頼書 #10 (5/25): クラファン誘導バナー (期限制御内蔵)
