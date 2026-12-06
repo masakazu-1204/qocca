@@ -89,3 +89,8 @@ export const miniBtnStyle = (bg: string, color: string, disabled?: boolean) => (
   opacity: disabled ? 0.5 : 1,
   fontFamily: "inherit",
 });
+
+// 2026/12/7: 金額の入力欄用。全角数字 (０〜９) を半角にし、数字以外は捨てる。
+// type="number" の欄は日本語入力の全角数字を受け付けず、携帯で「値段が入らない」原因になりうるため。
+export const toHalfDigits = (s: string): string =>
+  s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[^0-9]/g, "");

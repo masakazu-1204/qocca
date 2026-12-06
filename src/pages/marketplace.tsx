@@ -7,7 +7,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 import { C } from "../constants/theme";
 import { CATS, REVIEWS } from "../constants/data";
-import { sortByPopularity } from "../utils/format";
+import { sortByPopularity, toHalfDigits } from "../utils/format";
 import { Card, Tag, Stars } from "../components/ui";
 import { TitleChips } from "../components/TitleChips";
 import { resolveFontFamily } from "../constants/fonts";
@@ -586,7 +586,7 @@ const submitListing = async (
     category: form.cat,
     pet_type: form.pet,
     delivery_days: form.delivery,
-    delivery_type: form.delivery_type || 'data_only',
+    delivery_type: form.delivery_type || 'shipping',
     creation_story: form.creation_story?.trim() || null,
     image_urls: imageUrls,
     options: options.filter(o => o.name && (o.price ?? 0) > 0),
@@ -1699,7 +1699,7 @@ export const SellPage = ({ setPage }: { setPage: SetPage }) => {
   // 依頼書 #104 Phase B: form に shipping_* 4項目追加 (デフォルト included)
   // shipping_rates は地域別配列 [{ region: '本州', fee: 0 }, ...]
   const [form, setForm] = useState<any>({
-    cat:"", pet:"both", title:"", desc:"", price:"", delivery:"", delivery_type:"data_only", stock:"", creation_story:"",
+    cat:"", pet:"both", title:"", desc:"", price:"", delivery:"", delivery_type:"shipping", stock:"", creation_story:"",
     shipping_type:"included", shipping_fee:"", shipping_rates: [
       { region: "本州", fee: 0 },
       { region: "北海道", fee: 0 },
@@ -1985,7 +1985,7 @@ export const SellPage = ({ setPage }: { setPage: SetPage }) => {
         )}
         <div style={{ display:"flex", gap:10, justifyContent:"center", flexWrap:"wrap" }}>
           <button onClick={()=>setPage("mypage")} style={{ flex:1, minWidth:140, padding:"12px 24px", background:C.orange, border:"none", borderRadius:12, color:"#fff", fontWeight:800, fontSize:14, cursor:"pointer", fontFamily:"inherit" }}>マイページで確認</button>
-          <button onClick={()=>{setDone(false);setStep(1);setForm({cat:"",pet:"both",title:"",desc:"",price:"",delivery:"",delivery_type:"data_only",stock:""});setImages([]);setOptions([]);setHasVariants(false);setVariantOptions([]);setVariants([]);}} style={{ flex:1, minWidth:140, padding:"12px 24px", background:C.white, border:`1.5px solid ${C.orange}`, borderRadius:12, color:C.orange, fontWeight:800, fontSize:14, cursor:"pointer", fontFamily:"inherit" }}>続けて出品</button>
+          <button onClick={()=>{setDone(false);setStep(1);setForm({cat:"",pet:"both",title:"",desc:"",price:"",delivery:"",delivery_type:"shipping",stock:""});setImages([]);setOptions([]);setHasVariants(false);setVariantOptions([]);setVariants([]);}} style={{ flex:1, minWidth:140, padding:"12px 24px", background:C.white, border:`1.5px solid ${C.orange}`, borderRadius:12, color:C.orange, fontWeight:800, fontSize:14, cursor:"pointer", fontFamily:"inherit" }}>続けて出品</button>
         </div>
         <style>{`@keyframes qoccaSellFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }`}</style>
       </div>
@@ -2334,11 +2334,12 @@ export const SellPage = ({ setPage }: { setPage: SetPage }) => {
               <p style={{ fontSize:11, color:C.warmGray, marginBottom:10 }}>購入者が注文時に追加できるオプションを設定できます</p>
               {options.map((opt, i) => (
                 <div key={i} style={{ display:"flex", gap:6, marginBottom:8, alignItems:"center" }}>
+                  {/* 2026/12/7: 値段の欄を少し広げ「円」と重ならないように・全角数字も半角に直して受け付ける (type=number は全角を捨てる) */}
                   <input value={opt.name} onChange={e=>updateOption(i,"name",e.target.value)} placeholder="例：急ぎ対応（3日以内）"
-                    style={{ flex:2, padding:"9px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
-                  <div style={{ position:"relative", flex:1 }}>
-                    <input type="number" value={opt.price} onChange={e=>updateOption(i,"price",e.target.value)} placeholder="500"
-                      style={{ width:"100%", padding:"9px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
+                    style={{ flex:2, minWidth:0, padding:"9px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
+                  <div style={{ position:"relative", flex:1, minWidth:72 }}>
+                    <input type="text" inputMode="numeric" value={opt.price} onChange={e=>updateOption(i,"price",toHalfDigits(e.target.value))} placeholder="500"
+                      style={{ width:"100%", padding:"9px 22px 9px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
                     <span style={{ position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", fontSize:11, color:C.warmGray }}>円</span>
                   </div>
                   <button onClick={()=>removeOption(i)} style={{ width:28, height:28, borderRadius:"50%", border:`1px solid ${C.border}`, background:C.lightGray, cursor:"pointer", fontSize:14, color:C.warmGray, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>×</button>
