@@ -2340,7 +2340,7 @@ export const SellPage = ({ setPage }: { setPage: SetPage }) => {
                   <div style={{ position:"relative", flex:1, minWidth:72 }}>
                     <input type="text" inputMode="numeric" value={opt.price} onChange={e=>updateOption(i,"price",toHalfDigits(e.target.value))} placeholder="500"
                       style={{ width:"100%", padding:"9px 22px 9px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
-                    <span style={{ position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", fontSize:11, color:C.warmGray }}>円</span>
+                    <span style={{ position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", fontSize:11, color:C.warmGray, pointerEvents:"none" }}>円</span>
                   </div>
                   <button onClick={()=>removeOption(i)} style={{ width:28, height:28, borderRadius:"50%", border:`1px solid ${C.border}`, background:C.lightGray, cursor:"pointer", fontSize:14, color:C.warmGray, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>×</button>
                 </div>
