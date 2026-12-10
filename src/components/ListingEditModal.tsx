@@ -3,6 +3,7 @@
 // ⚠️ ロジック・参照名は App.tsx 時点から1文字も改変なし (切り取って移動)。依存=useState/supabase/C のみ。
 
 import { useState, useRef, useEffect, useCallback } from "react";
+import { toHalfDigits } from "../utils/format";
 import { C } from "../constants/theme";
 import { CATS } from "../constants/data";
 import { supabase } from "../supabaseClient";
@@ -26,6 +27,7 @@ export type EditableListing = {
   image_urls?: string[] | null;
   options?: any[] | null;
   stock_quantity?: number | null;
+  delivery_type?: string | null;
   shipping_type?: string | null;
   shipping_fee?: number | null;
   shipping_rates?: any[] | null;
@@ -44,6 +46,8 @@ export const ListingEditModal = ({ listing, onClose, onSaved }: {
   const [description, setDescription] = useState(listing.description || "");
   const [price, setPrice] = useState(listing.price?.toString() || "");
   const [delivery, setDelivery] = useState(listing.delivery_days || "");
+  // 2026/12/7: 受け渡し方法を編集できるように (うさぎんち♡SHOP さん「出品後に配送ありへ変えられない」)
+  const [deliveryType, setDeliveryType] = useState<string>(listing.delivery_type || "shipping");
   // 2026/6/28 ②: category + stock_quantity を編集可能に (下書きバグ修正)
   const [category, setCategory] = useState<string>(listing.category || "");
   const [stock, setStock] = useState<string>(listing.stock_quantity != null ? String(listing.stock_quantity) : "");
@@ -257,6 +261,7 @@ export const ListingEditModal = ({ listing, onClose, onSaved }: {
         description: description.trim(),
         price: priceNum,
         delivery_days: delivery,
+        delivery_type: deliveryType,
         // 2026/6/28 ②: 種類(category) と 在庫(stock_quantity) を UPDATE 対象に追加
         category,
         stock_quantity: stockNum,
@@ -402,6 +407,30 @@ export const ListingEditModal = ({ listing, onClose, onSaved }: {
           }}/>
         </div>
 
+        {/* 2026/12/7: 受け渡し方法 (出品画面と同じ 3 種) */}
+        <div style={{ marginBottom:14 }}>
+          <label style={{ fontSize:12, fontWeight:800, color:C.dark, display:"block", marginBottom:6 }}>受け渡し方法</label>
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:8 }}>
+            {[
+              { v:"shipping", label:"配送あり" },
+              { v:"data_only", label:"データのみ" },
+              { v:"visit", label:"訪問あり" },
+            ].map(opt => (
+              <button key={opt.v} type="button" onClick={()=>setDeliveryType(opt.v)} style={{
+                padding:"10px 6px",
+                border:`1.5px solid ${deliveryType===opt.v ? C.orange : C.border}`,
+                borderRadius:10,
+                background:deliveryType===opt.v ? C.orangePale : C.white,
+                cursor:"pointer", fontFamily:"inherit",
+                fontSize:12, fontWeight:700, color:deliveryType===opt.v ? C.orange : C.dark,
+              }}>{opt.label}</button>
+            ))}
+          </div>
+          <p style={{ fontSize:10.5, color:C.warmGray, marginTop:6, lineHeight:1.6 }}>
+            配送ありにすると、購入時に購入者の住所を受け取ります。
+          </p>
+        </div>
+
         {/* 2026/6/28 ①: 画像差替UI — 既存URL × ボタン削除 / + ボタンで新規追加(最大5枚) */}
         <div style={{ marginBottom:14 }}>
           <label style={{ fontSize:12, fontWeight:800, color:C.dark, display:"block", marginBottom:6 }}>画像（最大{MAX_IMAGES}枚）</label>
@@ -476,12 +505,13 @@ export const ListingEditModal = ({ listing, onClose, onSaved }: {
           <p style={{ fontSize:10.5, color:C.warmGray, marginBottom:8, lineHeight:1.6 }}>購入者が注文時に追加できるオプションを設定できます</p>
           {options.map((opt: any, i: number) => (
             <div key={i} style={{ display:"flex", gap:6, marginBottom:8, alignItems:"center" }}>
+              {/* 2026/12/7: 値段の欄を少し広げ「円」と重ならないように・全角数字も半角に直して受け付ける (type=number は全角を捨てる) */}
               <input value={opt.name} onChange={e=>updateOption(i,"name",e.target.value)} placeholder="例：急ぎ対応（3日以内）"
-                style={{ flex:2, padding:"9px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
-              <div style={{ position:"relative", flex:1 }}>
-                <input type="number" value={opt.price} onChange={e=>updateOption(i,"price",e.target.value)} placeholder="500"
-                  style={{ width:"100%", padding:"9px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
-                <span style={{ position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", fontSize:11, color:C.warmGray }}>円</span>
+                style={{ flex:2, minWidth:0, padding:"9px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
+              <div style={{ position:"relative", flex:1, minWidth:72 }}>
+                <input type="text" inputMode="numeric" value={opt.price} onChange={e=>updateOption(i,"price",toHalfDigits(e.target.value))} placeholder="500"
+                  style={{ width:"100%", padding:"9px 22px 9px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:13, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
+                <span style={{ position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", fontSize:11, color:C.warmGray, pointerEvents:"none" }}>円</span>
               </div>
               <button type="button" onClick={()=>removeOption(i)} style={{ width:28, height:28, borderRadius:"50%", border:`1px solid ${C.border}`, background:C.lightGray, cursor:"pointer", fontSize:14, color:C.warmGray, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>×</button>
             </div>
