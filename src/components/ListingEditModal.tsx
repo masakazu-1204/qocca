@@ -220,11 +220,24 @@ export const ListingEditModal = ({ listing, onClose, onSaved }: {
     // 2026/6/28 ①: 画像最低1枚必須(SellPageと同水準のバリデーション)
     if (totalImageCount === 0) { setError("画像を少なくとも1枚アップロードしてください"); return; }
     // 2026/7/22 B: 種類ON時は有効な組合せ(名前+価格>0)が1件以上必要
-    const validVariants = hasVariants && !variantsLoading
+    // 2026/12/11: listing_variants は UNIQUE(listing_id, variant_name)。一度無効にした種類と同じ名前を
+    // 作り直すと INSERT が重複で失敗し、listings だけ has_variants=true で残っていた (うさぎんち様)。
+    // id の無い行は、同じ名前の既存行 (無効も含む) を引き継いで UPDATE で生き返らせる。
+    const validVariants = (hasVariants && !variantsLoading
       ? variants.filter((v: any) => v.variant_name && parseInt(v.price) > 0)
-      : [];
+      : []
+    ).map((v: any) => {
+      if (v.id) return v;
+      const name = String(v.variant_name).trim();
+      const ex = origVariants.find((r: any) => String(r.variant_name).trim() === name);
+      return ex ? { ...v, id: ex.id } : v;
+    });
     if (hasVariants && !variantsLoading && validVariants.length === 0) {
       setError("種類を使う場合は、価格を入れた種類を1つ以上設定してください（チェックを外すと種類なしで保存できます）"); return;
+    }
+    const variantNames = validVariants.map((v: any) => String(v.variant_name).trim());
+    if (new Set(variantNames).size !== variantNames.length) {
+      setError("同じ名前の種類が2つあります。名前を変えてから保存してください"); return;
     }
     // 2026/7/23 Phase 1: 選択肢モードのバリデーション + 併用二重ガード
     const validChoices = hasChoices && !choicesLoading
@@ -601,14 +614,14 @@ export const ListingEditModal = ({ listing, onClose, onSaved }: {
                             <div style={{ fontSize:13, fontWeight:700, color:C.dark, marginBottom:6 }}>{v.variant_name}</div>
                             <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8 }}>
                               <div style={{ position:"relative" }}>
-                                <input type="number" value={v.price} onChange={e => updateVariant(idx, "price", e.target.value)} placeholder="3000"
+                                <input type="text" inputMode="numeric" value={v.price} onChange={e => updateVariant(idx, "price", toHalfDigits(e.target.value))} placeholder="3000"
                                   style={{ width:"100%", padding:"7px 26px 7px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:12, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
-                                <span style={{ position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", fontSize:10, color:C.warmGray }}>円</span>
+                                <span style={{ position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", fontSize:10, color:C.warmGray, pointerEvents:"none" }}>円</span>
                               </div>
                               <div style={{ position:"relative" }}>
-                                <input type="number" value={v.stock} onChange={e => updateVariant(idx, "stock", e.target.value)} placeholder="1" min="0"
+                                <input type="text" inputMode="numeric" value={v.stock} onChange={e => updateVariant(idx, "stock", toHalfDigits(e.target.value))} placeholder="1"
                                   style={{ width:"100%", padding:"7px 26px 7px 10px", borderRadius:8, border:`1.5px solid ${C.border}`, fontSize:12, fontFamily:"inherit", outline:"none", boxSizing:"border-box" }}/>
-                                <span style={{ position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", fontSize:10, color:C.warmGray }}>個</span>
+                                <span style={{ position:"absolute", right:8, top:"50%", transform:"translateY(-50%)", fontSize:10, color:C.warmGray, pointerEvents:"none" }}>個</span>
                               </div>
                             </div>
                           </div>
