@@ -277,7 +277,8 @@ export const ListingEditModal = ({ listing, onClose, onSaved }: {
         delivery_type: deliveryType,
         // 2026/6/28 ②: 種類(category) と 在庫(stock_quantity) を UPDATE 対象に追加
         category,
-        stock_quantity: stockNum,
+        // 2026/12/25: 在庫は、欄を変えたときだけ送る (開いている間に売れた分を、古い数で戻してしまうため)
+        ...(stockNum !== (listing.stock_quantity ?? null) ? { stock_quantity: stockNum } : {}),
         // 2026/6/28 ①: 画像配列を UPDATE 対象に追加 (既存URL残し+新規アップURL)
         image_urls: finalImageUrls,
         // 依頼書 #104 Phase B-2 (2026/6/3): 4タイプ送料 UPDATE

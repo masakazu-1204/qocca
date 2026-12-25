@@ -291,18 +291,21 @@ const GalleryComposeForm = ({ user, petCategories, editing, onClose }: any) => {
       imageUrl = data.publicUrl;
     }
 
+    // 2026/12/25: 保存に失敗しても成功と同じように閉じて、書いた内容が消えていた
+    let saveErr: { message: string } | null = null;
     if (isEdit) {
-      await supabase.from("gallery_posts").update({
+      ({ error: saveErr } = await supabase.from("gallery_posts").update({
         caption, pet_type: petType || null, pet_name: petName || null,
         ...(imageFile ? { image_url: imageUrl } : {}),
-      }).eq("id", editing.id);
+      }).eq("id", editing.id));
     } else {
-      await supabase.from("gallery_posts").insert({
+      ({ error: saveErr } = await supabase.from("gallery_posts").insert({
         user_id: user.id, image_url: imageUrl, caption,
         pet_type: petType || null, pet_name: petName || null,
-      });
+      }));
     }
     setBusy(false);
+    if (saveErr) { alert("保存できませんでした。入力した内容は残っています。\n" + saveErr.message); return; }
     onClose();
   };
 
@@ -399,19 +402,21 @@ const BlogComposeForm = ({ user, editing, onClose }: any) => {
       const { data } = supabase.storage.from("blog-images").getPublicUrl(path);
       coverUrl = data.publicUrl;
     }
+    let saveErr: { message: string } | null = null;
     if (isEdit) {
-      await supabase.from("blog_posts").update({
+      ({ error: saveErr } = await supabase.from("blog_posts").update({
         title, content, category, published,
         ...(coverFile ? { cover_image_url: coverUrl } : {}),
         updated_at: new Date().toISOString(),
-      }).eq("id", editing.id);
+      }).eq("id", editing.id));
     } else {
-      await supabase.from("blog_posts").insert({
+      ({ error: saveErr } = await supabase.from("blog_posts").insert({
         author_id: user.id, title, content, category, published,
         cover_image_url: coverUrl, ai_generated: false,
-      });
+      }));
     }
     setBusy(false);
+    if (saveErr) { alert("保存できませんでした。書いた文章は残っています。\n" + saveErr.message); return; }
     onClose();
   };
 
@@ -2303,7 +2308,7 @@ const OrdersTab = () => {
     setLoading(true);
     const { data, error } = await supabase
       .from("orders")
-      .select("id, status, payment_status, fulfillment_status, escrow_status, amount, created_at, delivered_at, completed_at, listing_id, seller_id")
+      .select("id, status, payment_status, fulfillment_status, escrow_status, amount, created_at, delivered_at, completed_at, listing_id, seller_id, variant_snapshot")
       .eq("buyer_id", user.id)
       .order("created_at", { ascending: false });
 
@@ -2436,6 +2441,15 @@ const OrdersTab = () => {
                         </div>
                       </div>
                     )}
+                    {/* 2026/12/25: 選ばれた種類・有料オプション (保存はされていたが、どこにも出ていなかった) */}
+                    {(order.variant_snapshot?.variant_name || order.variant_snapshot?.options?.length > 0) && (
+                      <div style={{ background:C.white, border:`1px solid ${C.border}`, borderRadius:10, padding:"10px 12px", marginBottom:10, fontSize:12.5, color:C.dark, lineHeight:1.8 }}>
+                        {order.variant_snapshot.variant_name && <div>種類: <strong>{order.variant_snapshot.variant_name}</strong></div>}
+                        {(order.variant_snapshot.options || []).map((op: { name: string; price: number }, i: number) => (
+                          <div key={i}>オプション: <strong>{op.name}</strong>（¥{Number(op.price || 0).toLocaleString()}）</div>
+                        ))}
+                      </div>
+                    )}
                     <OrderStatusBar status={orderStatusKey(order)}/>
 
                     {orderStatusKey(order)==="disputed" && (
@@ -2480,7 +2494,7 @@ const OrdersTab = () => {
       )}
 
       {/* Dispute Modal */}
-      {showDispute && <DisputeModal order={{...showDispute, item: showDispute.listing?.title || ""}} onClose={()=>setShowDispute(null)} onSubmit={async (orderId, _reason, _desc)=>{
+      {showDispute && <DisputeModal order={{...showDispute, item: showDispute.listing?.title || ""}} onClose={()=>setShowDispute(null)} onSubmit={async (orderId, reason, desc)=>{
         try {
           // status のみ更新（dispute_reason/dispute_status カラムは未実装）
           // PR3b (2026/9/23): 2軸化の fulfillment_status も 'disputed' にする。旧 status だけ変えると
@@ -2490,7 +2504,13 @@ const OrdersTab = () => {
             .update({ status:"disputed", fulfillment_status:"disputed", updated_at: new Date().toISOString() })
             .eq("id", orderId);
           if (disputeErr) throw disputeErr;
-          alert("問題を報告しました。運営が確認次第対応いたします。");
+          // 2026/12/25: 選んだ理由と書いた説明が捨てられていた → 運営に届ける
+          const { error: noteErr } = await supabase.rpc("submit_contact", {
+            p_category: "order", p_subject: `注文の問題の報告 ${orderId.slice(0, 8)}`,
+            p_message: `注文 ID: ${orderId}\n理由: ${DISPUTE_REASONS.find(r => r.id === reason)?.label || reason}\n\n${desc}`.slice(0, 5000), p_email: user?.email || "",
+          });
+          if (noteErr) alert("注文は「異議中」になりましたが、説明文を送れませんでした。お手数ですが support@qocca.pet へお知らせください。");
+          else alert("問題を報告しました。運営が確認次第対応いたします。");
           await loadOrders();
         } catch(e: any) { alert("エラー: "+e.message); }
         setShowDispute(null);
@@ -2619,9 +2639,13 @@ const MyListingsTab = ({ setPage }: { setPage: SetPage }) => {
   const handleDelete = async () => {
     if (!deleteTarget || busy) return;
     setBusy(true);
-    const { error } = await supabase.from("listings").delete().eq("id", deleteTarget.id);
+    // 2026/12/25: 消せるのは下書きだけ (注文の記録を守るため)。公開中のものは、何も起きないまま残っていた → 公開を止めて下書きに戻す
+    const isDraft = deleteTarget.status === "draft";
+    const { data: changed, error } = isDraft
+      ? await supabase.from("listings").delete().eq("id", deleteTarget.id).select("id")
+      : await supabase.from("listings").update({ status: "draft" }).eq("id", deleteTarget.id).select("id");
     setBusy(false);
-    if (error) { alert("削除に失敗: " + error.message); return; }
+    if (error || !changed?.length) { alert((isDraft ? "削除" : "公開の停止") + "に失敗しました" + (error ? ": " + error.message : "。ページを開き直してお試しください。")); return; }
     setDeleteTarget(null);
     await loadListings();
   };
@@ -2653,7 +2677,7 @@ const MyListingsTab = ({ setPage }: { setPage: SetPage }) => {
             「売上」から数分で設定できます。
           </div>
           <button
-            onClick={()=>setPage("mypage")}
+            onClick={()=>setPage("mypage", { tab: "earnings" })}
             style={{ padding:"9px 18px", background:C.orange, border:"none", borderRadius:10, color:"#fff", fontSize:12, fontWeight:800, cursor:"pointer", fontFamily:"inherit" }}
           >
             受け取り口座を設定する
@@ -2749,7 +2773,7 @@ const MyListingsTab = ({ setPage }: { setPage: SetPage }) => {
                   {/* 編集 */}
                   <button disabled={busy} onClick={()=>setEditTarget(l)} style={miniBtnStyle(C.white, C.blue, busy)}><LineIcon name="pencil" size={12} /> 編集</button>
                   {/* 削除 */}
-                  <button disabled={busy} onClick={()=>setDeleteTarget(l)} style={miniBtnStyle(C.white, C.red, busy)}><LineIcon name="trash" size={12} /> 削除</button>
+                  <button disabled={busy} onClick={()=>setDeleteTarget(l)} style={miniBtnStyle(C.white, C.red, busy)}>{l.status === "draft" ? <><LineIcon name="trash" size={12} /> 削除</> : "公開を止める"}</button>
                 </div>
               </div>
             );
@@ -2771,14 +2795,16 @@ const MyListingsTab = ({ setPage }: { setPage: SetPage }) => {
         <div style={{ position:"fixed", top:0, left:0, right:0, bottom:0, background:"rgba(0,0,0,0.5)", zIndex:400, display:"flex", alignItems:"center", justifyContent:"center", padding:16 }}>
           <div style={{ background:C.white, borderRadius:20, padding:24, maxWidth:380, width:"100%" }}>
             <div style={{ fontSize:40, textAlign:"center", marginBottom:12 }}><LineIcon name="trash" size={40} /></div>
-            <h2 style={{ fontSize:16, fontWeight:900, color:C.dark, textAlign:"center", marginBottom:8 }}>本当に削除しますか？</h2>
+            <h2 style={{ fontSize:16, fontWeight:900, color:C.dark, textAlign:"center", marginBottom:8 }}>{deleteTarget.status === "draft" ? "本当に削除しますか？" : "公開を止めますか？"}</h2>
             <p style={{ fontSize:12, color:C.warmGray, textAlign:"center", marginBottom:14, lineHeight:1.7 }}>
               「{deleteTarget.title}」<br/>
-              <LineIcon name="warning" size={12} /> この操作は取り消せません
+              {deleteTarget.status === "draft"
+                ? <><LineIcon name="warning" size={12} /> この操作は取り消せません</>
+                : <>お店から見えなくなり、下書きに戻ります。<br/>もう一度出すときは「公開申請」から審査を受けます。</>}
             </p>
             <div style={{ display:"flex", gap:8 }}>
               <button onClick={()=>setDeleteTarget(null)} disabled={busy} style={{ flex:1, padding:"12px", background:C.white, border:`1.5px solid ${C.border}`, borderRadius:12, color:C.warmGray, fontWeight:700, cursor:busy?"not-allowed":"pointer", fontFamily:"inherit" }}>キャンセル</button>
-              <button onClick={handleDelete} disabled={busy} style={{ flex:2, padding:"12px", background:busy?C.warmGray:C.red, border:"none", borderRadius:12, color:"#fff", fontWeight:800, cursor:busy?"not-allowed":"pointer", fontFamily:"inherit" }}>{busy ? "削除中..." : <><LineIcon name="trash" size={14} /> 削除する</>}</button>
+              <button onClick={handleDelete} disabled={busy} style={{ flex:2, padding:"12px", background:busy?C.warmGray:C.red, border:"none", borderRadius:12, color:"#fff", fontWeight:800, cursor:busy?"not-allowed":"pointer", fontFamily:"inherit" }}>{busy ? "処理中..." : deleteTarget.status === "draft" ? <><LineIcon name="trash" size={14} /> 削除する</> : "公開を止める"}</button>
             </div>
           </div>
         </div>
@@ -2807,7 +2833,7 @@ const SalesTab = () => {
     // 依頼書 #104 Phase B-2 (2026/6/3): shipping_fee / shipping_region / shipping_total 追加 (Phase A DDL 完了済)
     const { data, error } = await supabase
       .from("orders")
-      .select("id, order_number, status, payment_status, fulfillment_status, escrow_status, transfer_status, amount, shipping_fee, shipping_region, shipping_total, created_at, delivered_at, completed_at, listing_id, buyer_id, shipping_address_id")
+      .select("id, order_number, status, payment_status, fulfillment_status, escrow_status, transfer_status, amount, listing_price, variant_snapshot, shipping_fee, shipping_region, shipping_total, created_at, delivered_at, completed_at, listing_id, buyer_id, shipping_address_id")
       .eq("seller_id", user.id)
       .order("created_at", { ascending: false });
 
@@ -2952,7 +2978,7 @@ const SalesTab = () => {
                     </div>
                     {/* 依頼書 #104 Phase B-2 (2026/6/3): 送料込み売上 (shipping_total > 0 なら shipping_fee 内訳表示) */}
                     <div style={{ fontSize:15, fontWeight:700, color:C.dark, marginTop:4 }}>
-                      ¥{Number(sale.shipping_total || sale.amount || 0).toLocaleString()}
+                      ¥{(sale.listing_price != null ? Number(sale.listing_price) + Number(sale.shipping_fee || 0) : Number(sale.amount || 0)).toLocaleString()}
                       {(sale.shipping_fee || 0) > 0 && (
                         <span style={{ fontSize:11, fontWeight:400, color:C.warmGray, marginLeft:6 }}>(うち送料 ¥{Number(sale.shipping_fee).toLocaleString()})</span>
                       )}
@@ -2972,6 +2998,15 @@ const SalesTab = () => {
                             <span key={i} style={{ fontSize:12.5, fontWeight:700, color:C.dark, background:C.white, border:`1px solid ${C.orange}40`, borderRadius:8, padding:"4px 10px" }}>{n}</span>
                           ))}
                         </div>
+                      </div>
+                    )}
+                    {/* 2026/12/25: 選ばれた種類・有料オプション (保存はされていたが、どこにも出ていなかった) */}
+                    {(sale.variant_snapshot?.variant_name || sale.variant_snapshot?.options?.length > 0) && (
+                      <div style={{ background:C.white, border:`1px solid ${C.border}`, borderRadius:10, padding:"10px 12px", marginBottom:10, fontSize:12.5, color:C.dark, lineHeight:1.8 }}>
+                        {sale.variant_snapshot.variant_name && <div>種類: <strong>{sale.variant_snapshot.variant_name}</strong></div>}
+                        {(sale.variant_snapshot.options || []).map((op: { name: string; price: number }, i: number) => (
+                          <div key={i}>オプション: <strong>{op.name}</strong>（¥{Number(op.price || 0).toLocaleString()}）</div>
+                        ))}
                       </div>
                     )}
                     <OrderStatusBar status={orderStatusKey(sale)}/>
@@ -3225,10 +3260,11 @@ const OrderMessagesTab = () => {
     if (detection.found && !isCompleted) {
       if (warning && warning.original === input) {
         setSending(true);
-        await supabase.from("order_messages").insert({
+        const { error } = await supabase.from("order_messages").insert({
           order_id: selected.order_id, sender_id: user.id, recipient_id: selected.partner_id,
           content: warning.masked, has_warning: true,
         });
+        if (error) { alert("送信に失敗しました: " + error.message); setSending(false); return; }
         setInput(""); setWarning(null);
         await fetchMessages(selected.order_id);
         setSending(false);
@@ -3238,10 +3274,11 @@ const OrderMessagesTab = () => {
       return;
     }
     setSending(true);
-    await supabase.from("order_messages").insert({
+    const { error } = await supabase.from("order_messages").insert({
       order_id: selected.order_id, sender_id: user.id, recipient_id: selected.partner_id,
       content: input, has_warning: false,
     });
+    if (error) { alert("送信に失敗しました: " + error.message); setSending(false); return; }
     setInput(""); setWarning(null);
     await fetchMessages(selected.order_id);
     setSending(false);
@@ -3499,7 +3536,7 @@ const DirectMessagesTab = () => {
           sender_id: user.id, recipient_id: selected.partner_id,
           content: warning.masked, has_warning: true, is_mutual: false,
         });
-        if (error) alert("送信に失敗しました: " + error.message);
+        if (error) { alert("送信に失敗しました: " + error.message); setSending(false); return; }
         setInput(""); setWarning(null);
         await fetchMessages(selected.partner_id);
         setSending(false);
@@ -3515,7 +3552,7 @@ const DirectMessagesTab = () => {
       sender_id: user.id, recipient_id: selected.partner_id,
       content: input, has_warning: false, is_mutual: isMutual,
     });
-    if (error) alert("送信に失敗しました: " + error.message);
+    if (error) { alert("送信に失敗しました: " + error.message); setSending(false); return; }
     setInput(""); setWarning(null);
     await fetchMessages(selected.partner_id);
     setSending(false);
