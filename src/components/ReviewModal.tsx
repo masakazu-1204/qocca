@@ -33,7 +33,7 @@ export const ReviewModal = ({ order, onClose, onSubmit }: {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) { setLoading(false); return; }
 
-    await supabase.from("reviews").insert({
+    const { error } = await supabase.from("reviews").insert({
       order_id: order.id,
       reviewer_id: user.id,
       seller_id: order.seller_id,
@@ -43,6 +43,7 @@ export const ReviewModal = ({ order, onClose, onSubmit }: {
     });
 
     setLoading(false);
+    if (error) { alert(error.code === "23505" ? "この注文のレビューは、もう届いています。" : "送信できませんでした。入力した内容は残っています。\n" + error.message); return; }
     setDone(true);
     onSubmit();
   };

@@ -38,7 +38,7 @@ type ListingItem = {
   creation_story?: string | null; delivery_type?: string | null;
   shipping_type?: string | null; shipping_fee?: number | null;
   shipping_rates?: any[] | null; shipping_note?: string | null; shipping_methods?: any[] | null;
-  stock_quantity?: number | null; image_urls?: string[] | null; description?: string | null;
+  stock_quantity?: number | null; status?: string | null; image_urls?: string[] | null; description?: string | null;
   // 人気順ソート (sortByPopularity) が見る集計列。無ければ undefined のまま
   created_at?: string | null; sales_count?: number | null; favorite_count?: number | null; view_count?: number | null;
   // 一覧生成時に付与する表示用フィールド
@@ -767,6 +767,21 @@ const DetailPage = ({ item, onBack, liked, onLike, setPage }: {
     ? (Number(item.choice_set_price) || 0)
     : hasVariants ? (selectedVariant?.price || 0) : (item.price || 0);
   const totalPrice = basePrice + optionsTotal;
+  // 売り切れ (種類・選択肢のある商品は、それぞれの在庫で判定するので status だけを見る)
+  const isSoldOut = item.status === "sold_out" || (!hasVariants && !isChoiceMode && item.stock_quantity === 0);
+
+  // 2026/12/25: 押しても完了画面が出るだけで、どこにも届いていなかった → 記録を残して運営へ知らせる
+  const [reportSending, setReportSending] = useState(false);
+  const sendReport = async () => {
+    if (!reportType || reportSending) return;
+    if (!user) { setPage("signup"); return; }
+    setReportSending(true);
+    const { error } = await supabase.from("reports").insert({ reporter_id: user.id, target_type: "listing", target_id: item.id, reason: REPORT_REASON[reportType] || "other", description: reportType });
+    if (!error) await supabase.rpc("submit_contact", { p_category: "report", p_subject: "出品の通報", p_message: `内容: ${reportType}\n作品: ${item.title}\nhttps://qocca.pet/listing/${item.id}`, p_email: user.email || "" });
+    setReportSending(false);
+    if (error) { alert("送信できませんでした。もう一度お試しください。\n" + error.message); return; }
+    setReportDone(true);
+  };
 
   const toggleOption = (idx: number) => setSelectedOptions(prev => ({...prev, [idx]: !prev[idx]}));
   // 選択肢トグル: N個まで。N到達後は選択済み以外を弾く。在庫0は選べない。
@@ -1406,7 +1421,7 @@ const DetailPage = ({ item, onBack, liked, onLike, setPage }: {
                 </div>
                 <div style={{ display:"flex", gap:10 }}>
                   <button onClick={()=>setShowReport(false)} style={{ flex:1, padding:"13px", background:"#fff", border:`1.5px solid ${C.border}`, borderRadius:12, color:C.warmGray, fontWeight:700, cursor:"pointer", fontFamily:"inherit" }}>キャンセル</button>
-                  <button onClick={()=>reportType&&setReportDone(true)} disabled={!reportType} style={{ flex:2, padding:"13px", background:reportType?C.red:C.border, border:"none", borderRadius:12, color:"#fff", fontWeight:800, fontSize:15, cursor:reportType?"pointer":"not-allowed", fontFamily:"inherit" }}>通報する</button>
+                  <button onClick={sendReport} disabled={!reportType || reportSending} style={{ flex:2, padding:"13px", background:reportType?C.red:C.border, border:"none", borderRadius:12, color:"#fff", fontWeight:800, fontSize:15, cursor:reportType?"pointer":"not-allowed", fontFamily:"inherit" }}>通報する</button>
                 </div>
               </>
             )}
@@ -1543,7 +1558,7 @@ const DetailPage = ({ item, onBack, liked, onLike, setPage }: {
                 <div style={{ fontSize:12, color:C.warmGray, marginBottom:8 }}>{item.seller} · 納期 {item.delivery}</div>
                 <div style={{ display:"flex", justifyContent:"space-between", padding:"8px 0", borderTop:`1px solid ${C.border}` }}>
                   <span style={{ fontSize:13, color:C.warmGray }}>基本料金</span>
-                  <span style={{ fontSize:13, fontWeight:700, color:C.dark }}>{item.price != null ? `¥${item.price.toLocaleString()}` : "—"}</span>
+                  <span style={{ fontSize:13, fontWeight:700, color:C.dark }}>¥{basePrice.toLocaleString()}</span>
                 </div>
                 {itemOptions.filter((_, i) => selectedOptions[i]).map((o, i) => (
                   <div key={i} style={{ display:"flex", justifyContent:"space-between", padding:"6px 0", borderTop:`1px solid ${C.border}` }}>
@@ -1644,21 +1659,21 @@ const DetailPage = ({ item, onBack, liked, onLike, setPage }: {
           /* Phase B: hasVariants で variant 未選択時は無効化、ラベルも変化 */
           <button
             onClick={handleOrder}
-            disabled={(hasVariants && !selectedVariant) || (isChoiceMode && !choiceComplete)}
+            disabled={isSoldOut || (hasVariants && !selectedVariant) || (isChoiceMode && !choiceComplete)}
             style={{
               flex:2,
               padding:"14px",
-              background: ((hasVariants && !selectedVariant) || (isChoiceMode && !choiceComplete)) ? C.warmGray : C.orange,
+              background: (isSoldOut || (hasVariants && !selectedVariant) || (isChoiceMode && !choiceComplete)) ? C.warmGray : C.orange,
               border:"none",
               borderRadius:12,
               color:"#fff",
               fontWeight:800,
               fontSize:16,
-              cursor: ((hasVariants && !selectedVariant) || (isChoiceMode && !choiceComplete)) ? "not-allowed" : "pointer",
+              cursor: (isSoldOut || (hasVariants && !selectedVariant) || (isChoiceMode && !choiceComplete)) ? "not-allowed" : "pointer",
               fontFamily: "inherit"
             }}
           >
-            {hasVariants && !selectedVariant
+            {isSoldOut ? "売り切れました" : hasVariants && !selectedVariant
               ? "種類を選んでください"
               : (isChoiceMode && !choiceComplete)
                 ? `あと${choiceRequired - selectedChoiceIds.length}つ選んでください`
@@ -1977,7 +1992,7 @@ export const SellPage = ({ setPage }: { setPage: SetPage }) => {
               数分で終わります。先に済ませておくと安心です。
             </div>
             <button
-              onClick={()=>setPage("mypage")}
+              onClick={()=>setPage("mypage", { tab: "earnings" })}
               style={{ padding:"9px 18px", background:C.orange, border:"none", borderRadius:10, color:"#fff", fontSize:12, fontWeight:800, cursor:"pointer", fontFamily:"inherit" }}
             >
               受け取り口座を設定する
@@ -2588,6 +2603,11 @@ export const SellPage = ({ setPage }: { setPage: SetPage }) => {
   );
 };
 
+const REPORT_REASON: Record<string, string> = {
+  "生体動物の売買": "animal_sale", "プラットフォーム外への誘導": "external_redirect", "なりすまし・偽サービス": "impersonation",
+  "著作権侵害": "copyright", "不適切なコンテンツ": "inappropriate", "詐欺・虚偽の内容": "fraud", "その他": "other",
+};
+
 export const DetailPageWrapper = ({ listings, liked, onLike }: {
   listings: ListingItem[]; liked: LikedMap; onLike: (id: string) => void;
 }) => {
@@ -2602,10 +2622,13 @@ export const DetailPageWrapper = ({ listings, liked, onLike }: {
   //   - 新規 approved 出品が useListings refetch 前 → 「読み込み中...」のまま固まる問題を解消
   //   - InPrivate / 別タブで直接 URL 叩き でも詳細が見られる
   const [fetchTried, setFetchTried] = useState(false);
+  const [fetchDone, setFetchDone] = useState(false);
   useEffect(() => {
-    if (!item && id) {
+    // 2026/12/25: 一覧や前の画面から渡された古い中身のまま編集すると、値段や在庫を昔の数に戻していた。
+    //   先に手元の中身を出しておき、開くたびに 1 回だけ DB から読み直す。
+    if (id && !fetchTried) {
       const found = listings.find(l => l.id === id);
-      if (found) { setItem(found); return; }
+      if (found && !item) setItem(found);
       // listings 取得直後 (空) の瞬間にも空 fetch しないよう、listings が "戻ってきている" 状態でのみ DB fallback 試行
       if (!fetchTried && listings.length >= 0) {
         setFetchTried(true);
@@ -2621,6 +2644,7 @@ export const DetailPageWrapper = ({ listings, liked, onLike }: {
               .from("profiles").select("display_name, avatar_url").eq("id", data.seller_id).maybeSingle();
             setItem({ ...data, ...toListingItem(data, prof) });
           }
+          setFetchDone(true);
         })();
       }
     }
@@ -2629,7 +2653,7 @@ export const DetailPageWrapper = ({ listings, liked, onLike }: {
   if (!item) return (
     <div style={{ paddingTop:80, textAlign:"center", color:C.warmGray }}>
       <div style={{ fontSize:40, marginBottom:8 }}><LineIcon name="search" size={40} /></div>
-      <div>{fetchTried ? "出品が見つかりません" : "読み込み中..."}</div>
+      <div>{fetchDone ? "出品が見つかりません" : "読み込み中..."}</div>
     </div>
   );
 
