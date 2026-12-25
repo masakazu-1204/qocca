@@ -285,7 +285,9 @@ Deno.serve(async (req) => {
       status: "pending", escrow_status: "held",
       // Phase2 dual-write (2軸化): 旧 status に加えて新2軸も書く。読みは旧statusのまま=挙動不変。
       payment_status: "awaiting_payment", fulfillment_status: "unfulfilled",
-      variant_id: variant_id || null, variant_snapshot: variantSnapshot,
+      variant_id: variant_id || null,
+      // 2026/12/25: 有料オプションも一緒に残す (代金は取っていたのに、出品者に何を付けるか伝わらなかった)
+      variant_snapshot: resolvedOptions.length > 0 ? { ...(variantSnapshot || {}), options: resolvedOptions } : variantSnapshot,
       shipping_fee: serverShippingFee,
       shipping_region: resolvedShippingRegion,
       shipping_total: serverShippingFee,
@@ -344,7 +346,21 @@ Deno.serve(async (req) => {
     }
 
     if (shipping_address_id) {
-      await supabase.from("shipping_addresses").update({ order_id: order.id }).eq("id", shipping_address_id).eq("user_id", buyerId);
+      // 2026/12/25: 保存した住所そのものを注文に付け替えていたので、同じ住所で 2 回目を買うと、
+      //   1 回目の出品者から届け先が見えなくなり、取引完了で保存した住所まで消えていた → 注文ごとに写しを作る
+      const { data: addr } = await supabase.from("shipping_addresses").select("*").eq("id", shipping_address_id).eq("user_id", buyerId).maybeSingle();
+      const { data: copy, error: copyErr } = addr
+        ? await supabase.from("shipping_addresses").insert({
+            user_id: buyerId, order_id: order.id, recipient_name: addr.recipient_name, postal_code: addr.postal_code,
+            prefecture: addr.prefecture, city: addr.city, address_line: addr.address_line, phone: addr.phone, label: addr.label, is_default: false,
+          }).select("id").single()
+        : { data: null, error: { message: "address not found" } };
+      if (copyErr || !copy) {
+        // 写しに失敗したら従来どおり付け替える (届け先が無い注文にしない)
+        debugLog.address_copy_error = copyErr?.message;
+        await supabase.from("shipping_addresses").update({ order_id: order.id }).eq("id", shipping_address_id).eq("user_id", buyerId);
+      }
+      else await supabase.from("orders").update({ shipping_address_id: copy.id }).eq("id", order.id);
     }
 
     debugLog.step = "stripe_call";
@@ -390,6 +406,8 @@ Deno.serve(async (req) => {
 
     const params = new URLSearchParams();
     params.append("mode", "payment");
+    // 2026/12/25: 支払いをやめて戻っただけで、1 点ものの在庫が 24 時間おさえられていた → 31 分で切れるように (Stripe の下限は 30 分)
+    params.append("expires_at", String(Math.floor(Date.now() / 1000) + 31 * 60));
     params.append("success_url", `${SITE_URL}/mypage?order=success&order_id=${order.id}`);
     params.append("cancel_url", `${SITE_URL}/mypage?order=cancel&order_id=${order.id}`);
     params.append("metadata[order_id]", order.id);

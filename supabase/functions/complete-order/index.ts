@@ -240,7 +240,7 @@ serve(async (req) => {
     }
     if (seller.is_founding_creator && seller.founding_creator_fee_rate != null) {
       const fcRate = Number(seller.founding_creator_fee_rate) / 100; // 3 → 0.03
-      candidates.push({ rate: fcRate, tier: "founding_creator_3" });
+      if (fcRate >= 0 && fcRate <= 1) candidates.push({ rate: fcRate, tier: "founding_creator_3" }); // 2026/12/25: 範囲外の率は使わない
     }
     // v39: クリエイター紹介 — 買い手が「この出品者の招待リンク」から登録していて、この出品者からの最初の完了注文なら 5%
     try {
@@ -308,6 +308,23 @@ serve(async (req) => {
     // ============================================
     // 🔒 v29 Step 2 (#143 TOP1): 原子的クレーム (多層防御)
     // ============================================
+    // 2026/12/25: 送金の直前に、Stripe 側で本当に支払われているかを確かめる。
+    //   注文の行に書かれた "pi_..." だけを信じると、行を偽造されたときに実際のお金が出ていく。
+    const piId = String(order.stripe_payment_intent_id);
+    const piRes = await fetch(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(piId)}`, {
+      headers: { "Authorization": `Bearer ${STRIPE_SECRET_KEY}` },
+    });
+    const pi = await piRes.json().catch(() => ({}));
+    const { count: samePi } = await supabase
+      .from("orders").select("id", { count: "exact", head: true })
+      .eq("stripe_payment_intent_id", piId).neq("id", order.id);
+    if (!piRes.ok || pi.status !== "succeeded" || pi.currency !== "jpy" || Number(pi.amount_received) !== Number(order.amount) || (samePi || 0) > 0) {
+      console.error("payment verification failed:", { order_id, pi_status: pi?.status, received: pi?.amount_received, amount: order.amount, samePi });
+      return new Response(JSON.stringify({
+        error: "payment_verification_failed", message: "決済の確認が取れないため、送金を止めました。運営へご連絡ください。",
+      }), { status: 400, headers: corsHeaders });
+    }
+
     const { data: claimed, error: claimErr } = await supabase
       .from("orders")
       .update({ transfer_status: "processing", updated_at: new Date().toISOString() })
