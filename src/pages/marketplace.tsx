@@ -797,6 +797,7 @@ const DetailPage = ({ item, onBack, liked, onLike, setPage }: {
         .from("shipping_addresses")
         .select("*")
         .eq("user_id", user.id)
+        .is("order_id", null) // 注文ごとの写しは出さない
         .is("delete_at", null)
         .order("is_default", { ascending: false })
         .order("created_at", { ascending: false });
