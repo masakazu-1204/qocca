@@ -2159,7 +2159,7 @@ const SectionQuietlyLoved = ({ listings, onDetail, setPage }: {
   // 2026/6/29 日替わりシャッフル: 公開中の全 listings から日付シードでシャッフルし先頭6件。
   // 同じ日内は同じ並び・日付が変わると並びが変わる → 全作品に均等な露出が回る。
   // status は useListings hook で approved/sold_out に絞り済み (取得ロジック不変)。
-  const items = dailySeededShuffle(listings || []).slice(0, 6);
+  const items = dailySeededShuffle((listings || []).filter(l => l.status !== "sold_out")).slice(0, 6);
 
   if (items.length === 0) return null;
 
