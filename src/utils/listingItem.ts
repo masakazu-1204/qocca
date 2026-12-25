@@ -46,5 +46,6 @@ export const toListingItem = (l: any, prof?: SellerProfile) => ({
   description: l.description,
   delivery_days: l.delivery_days,
   stock_quantity: l.stock_quantity ?? null,
+  status: l.status ?? null,
   image_urls: l.image_urls || [],
 });

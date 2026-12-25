@@ -10,7 +10,7 @@ import { C, QC, QC_FONT_JP } from "../constants/theme";
 import { supabase } from "../supabaseClient";
 import { useAuth } from "../contexts/AuthContext";
 import { PET_CATEGORIES, evPetLabel, evPetColor, evPetBg } from "../constants/pets";
-import { EVENT_CATS, PREFS_47_ORDER, COMMUNITY_CATEGORIES } from "../constants/data";
+import { EVENT_CATS, EVENT_CATEGORY_LABEL, PREFS_47_ORDER, COMMUNITY_CATEGORIES } from "../constants/data";
 import { detectContacts, detectNGWords } from "../utils/moderation";
 import CommentModal from "../components/CommentModal";
 import { LineIcon } from "../components/LineIcon";
@@ -89,7 +89,7 @@ export const EventsPage = ({ isPC, setPage }: { isPC?: boolean; setPage: SetPage
       const converted = data.map(e => ({
         id: e.id,
         title: e.title,
-        date: e.event_date,
+        date: e.end_date && e.end_date !== e.event_date ? `${e.event_date} 〜 ${e.end_date}` : e.event_date,
         time: e.event_time || "",
         place: e.place,
         pref: e.prefecture,
@@ -97,12 +97,12 @@ export const EventsPage = ({ isPC, setPage }: { isPC?: boolean; setPage: SetPage
         fee: e.fee || "無料",
         image: e.image_url || "🐾",
         organizer: "",
-        url: e.url || "",
+        url: [e.official_url, e.url, e.source_url].find((u: string | null) => /^https?:\/\//.test(u || "")) || "",
         desc: e.description,
         likes: e.like_count || 0,
         joins: 0,
         comments: 0,
-        category: e.category || "フェスタ",
+        category: EVENT_CATEGORY_LABEL[e.event_category || ""] || e.category || "フェスタ",
         bg: e.pet_type === "dog" ? "#F6ECE6" : e.pet_type === "cat" ? "#F3E5F5" : "#E8F5E9",
         organizer_id: e.organizer_id,
       }));
@@ -158,10 +158,18 @@ export const EventsPage = ({ isPC, setPage }: { isPC?: boolean; setPage: SetPage
     return ["すべて", ...inOrder, ...extras];
   }, [events]);
 
+  // 押しても 0 件になる札は出さない
+  const catChips = useMemo(() => ["すべて", ...Array.from(new Set(events.map(e => e.category)))], [events]);
+  const petChips = useMemo(() => {
+    const has = new Set(events.map(e => e.pet));
+    return PET_CATEGORIES.filter(c => has.has(c.id) || (has.has("both") && (c.id === "dog" || c.id === "cat")));
+  }, [events]);
+
   const filtered = events.filter(e => {
     if (pref !== "すべて" && e.pref !== pref) return false;
     if (cat !== "すべて" && e.category !== cat) return false;
-    if (pet !== "すべて" && e.pet !== pet) return false;
+    // 「両方」は犬の人にも猫の人にも関係があるので、犬・猫どちらで絞っても出す
+    if (pet !== "すべて" && e.pet !== pet && !(e.pet === "both" && (pet === "dog" || pet === "cat"))) return false;
     return true;
   });
 
@@ -187,14 +195,14 @@ export const EventsPage = ({ isPC, setPage }: { isPC?: boolean; setPage: SetPage
         </div>
         <div style={{ fontSize:12, fontWeight:700, color:C.warmGray, margin:"10px 0 8px" }}>カテゴリ</div>
         <div style={{ display:"flex", gap:6, overflowX:"auto", paddingBottom:4 }}>
-          {EVENT_CATS.map(c2=>(
+          {catChips.map(c2=>(
             <button key={c2} onClick={()=>setCat(c2)} style={{ flexShrink:0, padding:"6px 14px", border:`1.5px solid ${cat===c2?C.orange:C.border}`, borderRadius:20, background:cat===c2?C.orangePale:C.white, color:cat===c2?C.orange:C.warmGray, fontSize:12, fontWeight:700, cursor:"pointer", fontFamily:"inherit" }}>{c2}</button>
           ))}
         </div>
         <div style={{ fontSize:12, fontWeight:700, color:C.warmGray, margin:"10px 0 8px" }}>対象ペット</div>
         <div style={{ display:"flex", gap:6 }}>
           {/* 依頼書 #19 (5/27): 動物カテゴリ 17種フィルター (横スクロール) */}
-          {[["すべて",<><LineIcon name="paw" size={12} /> すべて</>] as [string,ReactNode],["both",<><LineIcon name="paw" size={12} /> 両方</>] as [string,ReactNode],...PET_CATEGORIES.map(c=>[c.id, `${c.icon} ${c.label}`] as [string,ReactNode])].map(([v,l])=>(
+          {[["すべて",<><LineIcon name="paw" size={12} /> すべて</>] as [string,ReactNode],...petChips.map(c=>[c.id, `${c.icon} ${c.label}`] as [string,ReactNode])].map(([v,l])=>(
             <button key={v} onClick={()=>setPet(v)} style={{ flexShrink:0, padding:"6px 14px", border:`1.5px solid ${pet===v?C.orange:C.border}`, borderRadius:20, background:pet===v?C.orangePale:C.white, color:pet===v?C.orange:C.warmGray, fontSize:12, fontWeight:700, cursor:"pointer", fontFamily:"inherit" }}>{l}</button>
           ))}
         </div>

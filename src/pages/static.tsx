@@ -159,42 +159,15 @@ export const ContactPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolea
       return;
     }
     setSubmitting(true);
-    
-    // 1. support_tickets にチケット本体を作成
-    const ticketNumber = "QC-" + Date.now().toString().slice(-8);
-    const { data: ticketData, error: ticketErr } = await supabase
-      .from("support_tickets")
-      .insert({
-        ticket_number: ticketNumber,
-        user_id: user?.id || null,
-        category,
-        subject: subject.trim(),
-        priority: "normal",
-        status: "open",
-      })
-      .select()
-      .single();
-    
-    if (ticketErr || !ticketData) {
-      setSubmitting(false);
-      setError("送信に失敗しました: " + (ticketErr?.message || "ticket creation failed"));
-      return;
-    }
-    
-    // 2. support_messages に初回メッセージ（本文 + email 情報）を保存
-    const bodyText = `【返信先メールアドレス】\n${email.trim()}\n\n【お問い合わせ内容】\n${message.trim()}`;
-    const { error: msgErr } = await supabase
-      .from("support_messages")
-      .insert({
-        ticket_id: ticketData.id,
-        sender_type: "user",
-        sender_id: user?.id || null,
-        body: bodyText,
-      });
-    
+
+    // 2026/12/25: 種別と優先度が DB の決まりに合わず、開店から一通も届いていなかった。
+    //   ログイン前の人も送れるように、受付とメール通知をまとめた関数 (submit_contact) を通す。
+    const { error: sendErr } = await supabase.rpc("submit_contact", {
+      p_category: category, p_subject: subject, p_message: message, p_email: email,
+    });
     setSubmitting(false);
-    if (msgErr) {
-      setError("メッセージ保存に失敗しました: " + msgErr.message);
+    if (sendErr) {
+      setError("送信に失敗しました: " + sendErr.message + "（support@qocca.pet へのメールでも受け付けています）");
       return;
     }
     setSent(true);

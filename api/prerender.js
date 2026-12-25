@@ -284,7 +284,7 @@ async function resolve(pathname) {
     const base =
       `pet_facilities?approved=is.true&is_closed=not.is.true` +
       `&prefecture=like.${encodeURIComponent(prefBase + "*")}` +
-      (catKey ? `&facility_category=eq.${encodeURIComponent(catKey)}` : "");
+      (catKey === "other" ? "&or=(facility_category.is.null,facility_category.eq.other)" : catKey ? `&facility_category=eq.${encodeURIComponent(catKey)}` : "");
     // 件数は「表示した数」ではなく実際の該当数を出す (大阪811件を300件と書かない)
     const [total, rows] = await Promise.all([
       sbCount(base),
