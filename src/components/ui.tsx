@@ -60,7 +60,7 @@ export type CardItem = {
   imageUrl?: string;
   emoji?: string;
   tag?: string;
-  bg?: string;
+  status?: string | null; bg?: string;
 };
 
 // ── Logo ─────────────────────────────────────────────────────────────────
@@ -93,6 +93,9 @@ export const Card = ({ item, onClick, liked, onLike }: {
         : item.emoji
       }
       {item.tag && <div style={{ position:"absolute", top:8, left:8 }}><Tag text={item.tag}/></div>}
+      {item.status === "sold_out" && (
+        <div style={{ position:"absolute", bottom:8, left:8, background:"rgba(44,41,38,0.72)", color:"#FAF7F2", fontSize:11, fontWeight:500, padding:"4px 10px", borderRadius:999 }}>売り切れ</div>
+      )}
       <button onClick={e=>{e.stopPropagation();onLike(item.id);}} style={{
         position:"absolute", top:8, right:8, width:30, height:30, borderRadius:"50%",
         background:"rgba(255,255,255,0.92)", border:"none", cursor:"pointer", fontSize:14,
