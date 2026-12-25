@@ -73,6 +73,7 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
   const [coverPreview, setCoverPreview] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const coverRef = useRef<HTMLInputElement>(null);
+  const countedRef = useRef<string | null>(null); // 閲覧数を数え済みの記事
 
   const fetchPosts = async () => {
     setLoading(true);
@@ -116,7 +117,9 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
     if (target) {
       setViewPost(target);
       // 閲覧数 +1
-      supabase.from("blog_posts").update({ views_count: (target.views_count || 0) + 1 }).eq("id", target.id).then(()=>{});
+      // 2026/12/25: 書いた本人しか更新できず増えていなかったので、数えるだけの関数を通す
+      //   (いいねで posts が変わってもここを通るので、同じ記事は 1 回だけ)
+      if (countedRef.current !== target.id) { countedRef.current = target.id; supabase.rpc("increment_blog_view", { p_post_id: target.id }).then(()=>{}); }
     } else {
       // 一覧に無い記事 → 単独取得
       supabase.from("blog_posts").select("*").eq("id", postId).eq("published", true).single().then(async ({ data }) => {
@@ -127,7 +130,7 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
             authorName: prof?.display_name || "ユーザー",
             authorAvatar: prof?.avatar_url || "",
           });
-          await supabase.from("blog_posts").update({ views_count: (data.views_count || 0) + 1 }).eq("id", data.id);
+          if (countedRef.current !== data.id) { countedRef.current = data.id; await supabase.rpc("increment_blog_view", { p_post_id: data.id }); }
         }
       });
     }
@@ -142,9 +145,7 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
   // 一覧記事クリック時に URL を /blog/:id にする
   const openViewPost = (post: BlogPost) => {
     setViewPost(post);
-    navigate(`/blog/${post.id}`);
-    // 閲覧数 +1
-    supabase.from("blog_posts").update({ views_count: (post.views_count || 0) + 1 }).eq("id", post.id).then(()=>{});
+    navigate(`/blog/${post.id}`); // 閲覧数は URL が変わった先 (上の useEffect) で 1 回だけ数える
   };
 
   const handleCoverSelect = (e: ChangeEvent<HTMLInputElement>) => {
@@ -160,12 +161,11 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
       const ext = coverFile.name.split(".").pop();
       const path = `${user.id}/${Date.now()}.${ext}`;
       const { error: upErr } = await supabase.storage.from("blog-images").upload(path, coverFile);
-      if (!upErr) {
-        const { data: urlData } = supabase.storage.from("blog-images").getPublicUrl(path);
-        coverUrl = urlData.publicUrl;
-      }
+      if (upErr) { alert("画像を保存できませんでした。文章はそのまま残っています。\n" + upErr.message); setSubmitting(false); return; }
+      const { data: urlData } = supabase.storage.from("blog-images").getPublicUrl(path);
+      coverUrl = urlData.publicUrl;
     }
-    await supabase.from("blog_posts").insert({
+    const { error } = await supabase.from("blog_posts").insert({
       author_id: user.id,
       title: form.title,
       content: form.content,
@@ -174,6 +174,8 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
       tags: form.tags ? form.tags.split(",").map(t => t.trim()).filter(Boolean) : [],
       published: true,
     });
+    // 2026/12/25: 失敗しても成功と同じように閉じて、書いた文章が消えていた
+    if (error) { alert("公開できませんでした。文章はそのまま残っています。\n" + error.message); setSubmitting(false); return; }
     setShowWrite(false);
     setForm({ title:"", content:"", category:"diary", tags:"" });
     setCoverFile(null);
@@ -185,11 +187,13 @@ export const BlogPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boolean }
   const toggleLike = async (postId: string) => {
     if (!user) { setPage("signup"); return; }
     if (likedPosts[postId]) {
-      await supabase.from("blog_likes").delete().eq("user_id", user.id).eq("post_id", postId);
+      const { error } = await supabase.from("blog_likes").delete().eq("user_id", user.id).eq("post_id", postId);
+      if (error) return;
       setLikedPosts(prev => { const n = {...prev}; delete n[postId]; return n; });
       setPosts(prev => prev.map(p => p.id === postId ? {...p, likes_count: Math.max(0,(p.likes_count||0)-1)} : p));
     } else {
-      await supabase.from("blog_likes").insert({ user_id: user.id, post_id: postId });
+      const { error } = await supabase.from("blog_likes").insert({ user_id: user.id, post_id: postId });
+      if (error) return;
       setLikedPosts(prev => ({...prev, [postId]: true}));
       setPosts(prev => prev.map(p => p.id === postId ? {...p, likes_count: (p.likes_count||0)+1} : p));
     }
@@ -665,13 +669,14 @@ const [commentTarget, setCommentTarget] = useState<{ type: CommentTargetType; id
     if (upErr) { alert("アップロードに失敗しました"); setUploading(false); return; }
     const { data: urlData } = supabase.storage.from("gallery-images").getPublicUrl(path);
 
-    const { data: inserted } = await supabase.from("gallery_posts").insert({
+    const { data: inserted, error: insErr } = await supabase.from("gallery_posts").insert({
       user_id: user.id,
       image_url: urlData.publicUrl,
       caption: caption,
       theme_id: theme && joinTheme ? theme.id : null,
       share_ok: shareOk,
     }).select("id").maybeSingle();
+    if (insErr) { alert("投稿できませんでした。もう一度お試しください。\n" + insErr.message); setUploading(false); return; }
     // 2026/10/11 投稿に 3 あしあと (1 日 2 回まで・同じ投稿で 2 度は付かない)。付かなかったときは無言。
     if (inserted?.id) {
       const n = await grantGalleryPost(inserted.id);
@@ -690,11 +695,13 @@ const [commentTarget, setCommentTarget] = useState<{ type: CommentTargetType; id
   const toggleLike = async (postId: string) => {
     if (!user) { setPage("signup"); return; }
     if (likedPosts[postId]) {
-      await supabase.from("gallery_likes").delete().eq("user_id", user.id).eq("post_id", postId);
+      const { error } = await supabase.from("gallery_likes").delete().eq("user_id", user.id).eq("post_id", postId);
+      if (error) return;
       setLikedPosts(prev => { const n = {...prev}; delete n[postId]; return n; });
       setPosts(prev => prev.map(p => p.id === postId ? {...p, likes_count: Math.max(0, (p.likes_count||0)-1)} : p));
     } else {
-      await supabase.from("gallery_likes").insert({ user_id: user.id, post_id: postId });
+      const { error } = await supabase.from("gallery_likes").insert({ user_id: user.id, post_id: postId });
+      if (error) return;
       setLikedPosts(prev => ({...prev, [postId]: true}));
       setPosts(prev => prev.map(p => p.id === postId ? {...p, likes_count: (p.likes_count||0)+1} : p));
     }
