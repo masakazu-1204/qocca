@@ -249,7 +249,9 @@ export const FacilityHubPage = () => {
           .eq("approved", true)
           .neq("is_closed", true)
           .like("prefecture", `${prefBase}%`);
-        if (catKey) x = x.eq("facility_category", catKey);
+        // 「その他」は分類が空の施設も含む (内訳の件数と同じ数え方。2026/12/25: 開くと 0 件だった)
+        if (catKey === "other") x = x.or("facility_category.is.null,facility_category.eq.other");
+        else if (catKey) x = x.eq("facility_category", catKey);
         return x as T;
       };
       const listQ = withFilters(

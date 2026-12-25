@@ -285,12 +285,13 @@ export const FacilitiesPage = ({ setPage, isPC }: { setPage: SetPage; isPC?: boo
   const handleSubmitFacility = async () => {
     if (!user || !addForm.name || !addForm.address) return;
     setSubmitting(true);
-    await supabase.from("pet_facilities").insert({
+    const { error } = await supabase.from("pet_facilities").insert({
       ...addForm,
       submitted_by: user.id,
       approved: false,
     });
     setSubmitting(false);
+    if (error) { alert("送信できませんでした。もう一度お試しください。\n" + error.message); return; }
     setSubmitted(true);
     setShowAdd(false);
     setAddForm({ name:"", category:"dogrun", address:"", prefecture:"大阪", phone:"", website:"", hours:"", description:"" });

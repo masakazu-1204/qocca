@@ -2840,7 +2840,8 @@ const FacilityModerationPage = () => {
   const loadStats = async () => {
     const { data } = await supabase.rpc("admin_facility_stats");
     const m: Record<string, number> = {};
-    (data || []).forEach((r: any) => { m[r.approval_status] = Number(r.cnt); });
+    // 「公開中」には自動承認の施設も含める (2026/12/25: 約 2,700 件が一覧に出ず、下ろせなかった)
+    (data || []).forEach((r: any) => { const k = r.approval_status === "auto_approved" ? "manual_approved" : r.approval_status; m[k] = (m[k] || 0) + Number(r.cnt); });
     setStats(m);
   };
   const loadPrefs = async () => {
@@ -2850,7 +2851,7 @@ const FacilityModerationPage = () => {
   };
   const loadRows = async (reset: boolean, base: any[] = []) => {
     setLoading(true);
-    let q = supabase.from("pet_facilities").select("*").neq("source_type", "admin_manual").eq("approval_status", status).order("prefecture").order("name");
+    let q = supabase.from("pet_facilities").select("*").neq("source_type", "admin_manual").in("approval_status", status === "manual_approved" ? ["manual_approved", "auto_approved"] : [status]).order("prefecture").order("name").order("id");
     if (pref) q = q.eq("prefecture", pref);
     if (cat) q = q.eq("category", cat);
     const offset = reset ? 0 : base.length;

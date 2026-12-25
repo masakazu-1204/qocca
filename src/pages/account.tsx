@@ -791,7 +791,7 @@ export const UpdatePasswordPage = () => {
     // 安全のため signOut してログイン画面へ
     setTimeout(async () => {
       await signOut();
-      navigate("/?page=login");
+      navigate("/login");
     }, 1800);
   };
 
@@ -811,7 +811,7 @@ export const UpdatePasswordPage = () => {
             パスワードをお忘れの方は、ログイン画面の<br />
             「パスワードを忘れた方」からやり直してください。
           </div>
-          <button onClick={() => navigate(user ? "/" : "/?page=login")} style={{ padding: "10px 22px", background: C.orange, color: "#fff", border: "none", borderRadius: 22, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", minHeight: 42 }}>
+          <button onClick={() => navigate(user ? "/" : "/login")} style={{ padding: "10px 22px", background: C.orange, color: "#fff", border: "none", borderRadius: 22, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", minHeight: 42 }}>
             {user ? "ホームへ戻る" : "ログイン画面へ"}
           </button>
         </div>

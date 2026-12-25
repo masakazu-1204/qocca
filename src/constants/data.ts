@@ -25,6 +25,12 @@ export const REVIEWS: any[] = [];
 export const EVENTS: any[] = [];
 
 export const EVENT_CATS = ["すべて","フェスタ","交流会","撮影会","マーケット","体験会","健康"];
+// 自動で集めたイベントは category が全部「フェスタ」で、本当の種類は event_category に入っている (2026/12/25)
+export const EVENT_CATEGORY_LABEL: Record<string, string> = {
+  adoption: "譲渡会", expo: "フェスタ", market: "マーケット", seminar: "セミナー", training: "しつけ教室",
+  cafe_event: "交流会", shopping_dog_ok: "おでかけ", medical_check: "健康", photo_session: "撮影会",
+  fundraising: "チャリティー", welfare: "動物福祉", other: "その他",
+};
 
 // ── Mock Orders ───────────────────────────────────────────────────────────
 export const ORDER_STEPS = [
