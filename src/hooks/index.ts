@@ -6,9 +6,8 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../supabaseClient";
-import { CATS } from "../constants/data";
-import { CAT_COLORS } from "../constants/theme";
 import { formatStat } from "../utils/format";
+import { toListingItem } from "../utils/listingItem";
 
 // 出品データをSupabaseから取得（承認済みのみ）
 export const useListings = () => {
@@ -32,44 +31,7 @@ export const useListings = () => {
       const profileMap: Record<string, { id: string; display_name?: string | null; avatar_url?: string | null }> = {};
       (profiles || []).forEach(p => { profileMap[p.id] = p; });
 
-      setListings(data.map(l => {
-        const prof = profileMap[l.seller_id] || {};
-        return {
-          id: l.id,
-          title: l.title,
-          seller: prof.display_name || "出品者",
-          sellerIcon: "🐾",
-          sellerAvatar: prof.avatar_url || "",
-          price: l.price,
-          rating: 0,
-          reviews: 0,
-          tag: "",
-          category: l.category,
-          emoji: CATS.find(c => c.id === l.category)?.icon || "🐾",
-          pet: l.pet_type,
-          desc: l.description,
-          delivery: l.delivery_days || "要相談",
-          delivery_type: l.delivery_type || "data_only",
-          bg: CAT_COLORS[l.category as keyof typeof CAT_COLORS] || "#F6ECE6",
-          imageUrl: l.image_urls?.[0] || "",
-          imageUrls: l.image_urls || [],
-          seller_id: l.seller_id,
-          created_at: l.created_at,
-          favorite_count: l.favorite_count || 0,
-          options: l.options || [],
-          // Phase B: variant 関連 (DetailPage で参照)
-          has_variants: l.has_variants === true,
-          listing_variants: Array.isArray(l.listing_variants) ? l.listing_variants : [],
-          // 🔴 緊急修正 (依頼書 #127 後追い / 2026/6/5):
-          //   useListings の map が shipping_* を欠落 → DetailPage / 購入処理で undefined → methods 出品が動かない原因
-          //   全タイプ (included/flat_rate/regional/methods/consultation) で必要
-          shipping_type: l.shipping_type || "included",
-          shipping_fee: l.shipping_fee || 0,
-          shipping_rates: Array.isArray(l.shipping_rates) ? l.shipping_rates : [],
-          shipping_methods: Array.isArray(l.shipping_methods) ? l.shipping_methods : [],
-          shipping_note: l.shipping_note || "",
-        };
-      }));
+      setListings(data.map(l => toListingItem(l, profileMap[l.seller_id])));
     }
     setDbLoading(false);
   };

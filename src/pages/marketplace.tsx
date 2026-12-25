@@ -56,6 +56,7 @@ import { DecoratedAvatar } from "../components/DecoratedAvatar";
 import { LineIcon } from "../components/LineIcon";
 import { FollowButton } from "../components/FollowButton";
 import { useFollowing } from "../hooks/useFollowing";
+import { toListingItem } from "../utils/listingItem";
 
 export const SearchPage = ({ listings, liked, onLike, onDetail, search, setSearch, isPC }: {
   listings: ListingItem[]; liked: LikedMap; onLike: (id: string) => void;
@@ -1061,7 +1062,7 @@ const DetailPage = ({ item, onBack, liked, onLike, setPage }: {
         )}
         <div style={{ background:C.white, borderRadius:14, padding:"14px", marginBottom:14, border:`1px solid ${C.border}` }}>
           <div style={{ fontSize:13, fontWeight:700, color:C.dark, marginBottom:8 }}>サービス詳細</div>
-          <div style={{ fontSize:14, color:"#555", lineHeight:1.8 }}>{item.desc}</div>
+          <div style={{ fontSize:14, color:"#555", lineHeight:1.8, whiteSpace:"pre-wrap", overflowWrap:"anywhere" }}>{item.desc}</div>
         </div>
 
         {/* 依頼書 #8 Phase E (5/25) 機能 #2: 💝 この作品が生まれたストーリー */}
@@ -2616,24 +2617,9 @@ export const DetailPageWrapper = ({ listings, liked, onLike }: {
             .in("status", ["approved", "sold_out"])
             .maybeSingle();
           if (data) {
-            setItem({
-              ...data,
-              imageUrl: data.image_urls?.[0] || "",
-              imageUrls: data.image_urls || [],
-              listing_variants: Array.isArray(data.listing_variants) ? data.listing_variants : [],
-              shipping_type: data.shipping_type || "included",
-              shipping_fee: data.shipping_fee || 0,
-              shipping_rates: Array.isArray(data.shipping_rates) ? data.shipping_rates : [],
-              shipping_methods: Array.isArray(data.shipping_methods) ? data.shipping_methods : [],
-              shipping_note: data.shipping_note || "",
-              options: data.options || [],
-              has_variants: data.has_variants === true,
-              pet: data.pet_type,
-              delivery: data.delivery_days || "要相談",
-              delivery_type: data.delivery_type || "data_only",
-              emoji: "🐾",
-              bg: "#F6ECE6",
-            });
+            const { data: prof } = await supabase
+              .from("profiles").select("display_name, avatar_url").eq("id", data.seller_id).maybeSingle();
+            setItem({ ...data, ...toListingItem(data, prof) });
           }
         })();
       }
